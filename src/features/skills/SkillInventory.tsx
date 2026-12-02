@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import type { Skill } from "../../lib/tauri/types";
-import { useSkillInventory } from "./useSkillInventory";
+import { filterSkills } from "./filters";
+import { useSharedSkillInventory } from "./SkillInventoryProvider";
 
 /** Shortens a long absolute path for display, keeping the meaningful tail. */
-function shortPath(path: string, home = "") {
+export function shortPath(path: string, home = "") {
   const withoutHome = home && path.startsWith(home) ? `~${path.slice(home.length)}` : path;
   const segments = withoutHome.split("/");
   return segments.length > 4 ? `…/${segments.slice(-3).join("/")}` : withoutHome;
@@ -31,10 +32,9 @@ function SkillRow({ skill }: { skill: Skill }) {
 }
 
 export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
-  const {
-    root, skills, visibleSkills, query, setQuery,
-    scanning, error, hasScanned, rescan,
-  } = useSkillInventory();
+  const { root, skills, scanning, error, hasScanned, rescan } = useSharedSkillInventory();
+  const [query, setQuery] = useState("");
+  const visibleSkills = useMemo(() => filterSkills(skills, query), [query, skills]);
 
   return (
     <section className="repository-card" aria-labelledby="skills-title">

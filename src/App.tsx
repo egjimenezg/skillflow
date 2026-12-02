@@ -1,6 +1,7 @@
-import { FormEvent, ReactNode, useMemo, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+import { ChevronRightIcon, LockIcon, PullIcon, SearchIcon, SkillIcon } from "./components/icons";
 import type { ConnectedAccount } from "./features/accounts/types";
 import {
   countByFilter,
@@ -9,8 +10,12 @@ import {
   pullRequestStatus,
   type Filter,
 } from "./features/pull-requests/filters";
+import { acceptsWorkflow, pullRequestKey } from "./features/pull-requests/identity";
+import { PullRequestWorkspace } from "./features/pull-requests/PullRequestWorkspace";
 import { filterRepositories } from "./features/repositories/filters";
 import { SkillInventory } from "./features/skills/SkillInventory";
+import { emptyWorkflow, nodeCount } from "./features/workflows/graph";
+import { useWorkflows } from "./features/workflows/WorkflowsProvider";
 import { relativeDate } from "./lib/date";
 import {
   commandErrorMessage,
@@ -20,32 +25,6 @@ import {
 } from "./lib/tauri/github";
 import type { PullRequest } from "./lib/tauri/types";
 import "./App.css";
-
-function Icon({ children, size = 18 }: { children: ReactNode; size?: number }) {
-  return <svg aria-hidden="true" className="icon" fill="none" height={size} viewBox="0 0 24 24" width={size}>{children}</svg>;
-}
-
-const PullIcon = ({ size }: { size?: number }) => (
-  <Icon size={size}>
-    <circle cx="6" cy="5" r="2.5" stroke="currentColor" strokeWidth="2" />
-    <circle cx="18" cy="18" r="2.5" stroke="currentColor" strokeWidth="2" />
-    <path d="M6 8v11M18 15V9a4 4 0 0 0-4-4h-2m0 0 3-3m-3 3 3 3" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-  </Icon>
-);
-
-const SearchIcon = () => (
-  <Icon size={17}>
-    <circle cx="11" cy="11" r="6" stroke="currentColor" strokeWidth="2" />
-    <path d="m16 16 4 4" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
-  </Icon>
-);
-
-const SkillIcon = ({ size }: { size?: number }) => (
-  <Icon size={size}>
-    <path d="M12 3 4 7v6c0 4 3.4 7.2 8 8 4.6-.8 8-4 8-8V7l-8-4Z" stroke="currentColor" strokeLinejoin="round" strokeWidth="2" />
-    <path d="m9 12 2 2 4-4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-  </Icon>
-);
 
 type View = "pull-requests" | "skills";
 
@@ -63,6 +42,8 @@ function App() {
   const [loadingPullRequests, setLoadingPullRequests] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [openedPullRequest, setOpenedPullRequest] = useState<PullRequest | null>(null);
+  const workflows = useWorkflows();
 
   const activeAccount = accounts.find((account) => account.id === activeAccountId) ?? null;
   const visibleRepositories = useMemo(
@@ -104,6 +85,7 @@ function App() {
       setShowConnect(false);
       setPullRequests([]);
       setHasLoaded(false);
+      setOpenedPullRequest(null);
       setRepositoryQuery("");
     } catch (reason) {
       setError(commandErrorMessage(reason, "Unable to connect this GitHub account."));
@@ -118,6 +100,7 @@ function App() {
     setRepositoryQuery("");
     setPullRequests([]);
     setHasLoaded(false);
+    setOpenedPullRequest(null);
     setError("");
   }
 
@@ -134,6 +117,7 @@ function App() {
     setShowConnect(remaining.length === 0);
     setPullRequests([]);
     setHasLoaded(false);
+    setOpenedPullRequest(null);
     setError("");
   }
 
@@ -175,6 +159,7 @@ function App() {
       });
       setPullRequests(results);
       setHasLoaded(true);
+      setOpenedPullRequest(null);
       setActiveFilter("all");
       setQuery("");
     } catch (reason) {
@@ -186,6 +171,11 @@ function App() {
     }
   }
 
+  function openPullRequest(pullRequest: PullRequest) {
+    if (acceptsWorkflow(pullRequest)) setOpenedPullRequest(pullRequest);
+    else void openUrl(pullRequest.html_url);
+  }
+
   const allVisibleSelected = Boolean(visibleRepositories.length)
     && visibleRepositories.every((repository) => activeAccount?.selectedRepositories.includes(repository.full_name));
 
@@ -193,10 +183,12 @@ function App() {
   // that read `activeAccount` still test it inline so it narrows to non-null.
   const showingPullRequests = view === "pull-requests";
   const showingSkills = view === "skills";
-  const showConnectForm = showingPullRequests && showConnect;
-  const showError = showingPullRequests && Boolean(error);
-  const showRepositoryPicker = showingPullRequests && !showConnect;
-  const showResults = showingPullRequests && hasLoaded && Boolean(activeAccount);
+  const showWorkspace = showingPullRequests && Boolean(openedPullRequest);
+  const showingPullRequestList = showingPullRequests && !openedPullRequest;
+  const showConnectForm = showingPullRequestList && showConnect;
+  const showError = showingPullRequestList && Boolean(error);
+  const showRepositoryPicker = showingPullRequestList && !showConnect;
+  const showResults = showingPullRequestList && hasLoaded && Boolean(activeAccount);
   const showEmptyState = showingPullRequests && !activeAccount && !showConnect;
 
   return (
@@ -222,7 +214,7 @@ function App() {
         <header className="page-header">
           {showingSkills
             ? <div><p className="eyebrow">LOCAL</p><h1>Skills</h1><p className="page-description">Read the skills available to build flows from.</p></div>
-            : <div><p className="eyebrow">GITHUB</p><h1>My pull requests</h1><p className="page-description">Choose the repositories that belong in this view.</p></div>}
+            : <div><p className="eyebrow">GITHUB</p><h1>My pull requests</h1><p className="page-description">{showWorkspace ? "Assign skills to this pull request and review what they find." : "Choose the repositories that belong in this view."}</p></div>}
           {showingPullRequests && activeAccount && <div className="account-badge"><img alt="" src={activeAccount.avatar_url} /><span><strong>{activeAccount.name || activeAccount.login}</strong><small>@{activeAccount.login}</small></span></div>}
         </header>
 
@@ -236,7 +228,7 @@ function App() {
             <form className="token-form" onSubmit={connectAccount}>
               <label>
                 <span>Fine-grained personal access token</span>
-                <div className="input-wrap"><Icon size={17}><rect height="8" rx="2" stroke="currentColor" strokeWidth="2" width="14" x="5" y="11" /><path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" strokeWidth="2" /></Icon><input aria-label="GitHub fine-grained personal access token" autoComplete="off" onChange={(event) => setTokenInput(event.target.value)} placeholder="github_pat_..." type="password" value={tokenInput} /></div>
+                <div className="input-wrap"><LockIcon /><input aria-label="GitHub fine-grained personal access token" autoComplete="off" onChange={(event) => setTokenInput(event.target.value)} placeholder="github_pat_..." type="password" value={tokenInput} /></div>
               </label>
               <button className="load-button" disabled={connecting} type="submit">{connecting ? <><span className="spinner" />Discovering repositories…</> : "Connect account"}</button>
             </form>
@@ -288,13 +280,14 @@ function App() {
             <div className="pr-list">
               {visiblePullRequests.length ? visiblePullRequests.map((pr) => {
                 const status = pullRequestStatus(pr);
+                const assignedSkills = nodeCount(workflows[pullRequestKey(pr)] ?? emptyWorkflow);
                 return (
-                  <button className="pr-row" key={pr.id} onClick={() => openUrl(pr.html_url)} type="button">
+                  <button className="pr-row" key={pr.id} onClick={() => openPullRequest(pr)} title={acceptsWorkflow(pr) ? "Configure this pull request's skill workflow" : "Open on GitHub"} type="button">
                     <div className={`pr-status ${status}`}><PullIcon size={18} /></div>
-                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}</div><p>{pr.repository_full_name} · #{pr.number} · opened {relativeDate(pr.created_at)}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
+                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}{assignedSkills > 0 && <span className="workflow-badge">{assignedSkills} skill{assignedSkills === 1 ? "" : "s"}</span>}</div><p>{pr.repository_full_name} · #{pr.number} · opened {relativeDate(pr.created_at)}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
                     <span className={`state-label ${status}`}><span />{status}</span>
                     <span className="updated">Updated {relativeDate(pr.updated_at)}</span>
-                    <Icon size={17}><path d="m9 18 6-6-6-6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" /></Icon>
+                    <ChevronRightIcon />
                   </button>
                 );
               }) : <div className="empty-results"><PullIcon size={26} /><h3>No matching pull requests</h3><p>{pullRequests.length ? "Try a different status or search term." : "This account has not opened a pull request in the selected repositories."}</p></div>}
@@ -303,6 +296,9 @@ function App() {
         )}
 
         {showEmptyState && <section className="empty-state"><div className="empty-illustration"><PullIcon size={34} /></div><h2>Connect your first GitHub account</h2><p>Add a fine-grained token to discover and select the repositories you can access.</p></section>}
+        {showWorkspace && openedPullRequest && (
+          <PullRequestWorkspace key={pullRequestKey(openedPullRequest)} onBack={() => setOpenedPullRequest(null)} pullRequest={openedPullRequest} />
+        )}
         {showingSkills && <SkillInventory searchIcon={<SearchIcon />} />}
       </main>
     </div>

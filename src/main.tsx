@@ -1,9 +1,19 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+
 import App from "./App";
+import { SkillInventoryProvider } from "./features/skills/SkillInventoryProvider";
+import { WorkflowRunsProvider } from "./features/workflow-runs/WorkflowRunsProvider";
+import { WorkflowsProvider } from "./features/workflows/WorkflowsProvider";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <SkillInventoryProvider>
+      <WorkflowsProvider>
+        <WorkflowRunsProvider>
+          <App />
+        </WorkflowRunsProvider>
+      </WorkflowsProvider>
+    </SkillInventoryProvider>
   </React.StrictMode>,
 );
