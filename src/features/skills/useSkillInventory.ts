@@ -1,10 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { commandErrorMessage } from "../../lib/tauri/github";
-import { pickSkillDirectory, scanSkillDirectory } from "../../lib/tauri/skills";
+import { readSkillInventory } from "../../lib/tauri/skills";
 import type { Skill } from "../../lib/tauri/types";
 
-/** Owns the chosen skills directory and the inventory read from it. */
+/** Owns the inventory read from the user's `~/.claude/skills`. */
 export function useSkillInventory() {
   const [root, setRoot] = useState<string | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -13,32 +13,26 @@ export function useSkillInventory() {
   const [error, setError] = useState("");
   const [hasScanned, setHasScanned] = useState(false);
 
-  const scan = useCallback(async (directory: string) => {
+  const scan = useCallback(async () => {
     setScanning(true);
     setError("");
     try {
-      setSkills(await scanSkillDirectory(directory));
-      setRoot(directory);
+      const inventory = await readSkillInventory();
+      setSkills(inventory.skills);
+      setRoot(inventory.root);
       setHasScanned(true);
     } catch (reason) {
       setSkills([]);
       setHasScanned(false);
-      setError(commandErrorMessage(reason, "Could not read that directory."));
+      setError(commandErrorMessage(reason, "Could not read your skills folder."));
     } finally {
       setScanning(false);
     }
   }, []);
 
-  const chooseDirectory = useCallback(async () => {
-    try {
-      const directory = await pickSkillDirectory();
-      if (directory) await scan(directory);
-    } catch (reason) {
-      setError(commandErrorMessage(reason, "Could not open the folder picker."));
-    }
+  useEffect(() => {
+    void scan();
   }, [scan]);
-
-  const rescan = useCallback(() => (root ? scan(root) : undefined), [root, scan]);
 
   const visibleSkills = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -52,6 +46,6 @@ export function useSkillInventory() {
 
   return {
     root, skills, visibleSkills, query, setQuery,
-    scanning, error, hasScanned, chooseDirectory, rescan,
+    scanning, error, hasScanned, rescan: scan,
   };
 }

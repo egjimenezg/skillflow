@@ -33,7 +33,7 @@ function SkillRow({ skill }: { skill: Skill }) {
 export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
   const {
     root, skills, visibleSkills, query, setQuery,
-    scanning, error, hasScanned, chooseDirectory, rescan,
+    scanning, error, hasScanned, rescan,
   } = useSkillInventory();
 
   return (
@@ -45,17 +45,12 @@ export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
           <p>
             {root
               ? <>Reading <code className="skill-path">{shortPath(root)}</code></>
-              : "Choose a folder to read the skills it contains."}
+              : "Reading your installed skills."}
           </p>
         </div>
         <div className="skill-header-actions">
-          {root && (
-            <button className="select-all-button" disabled={scanning} onClick={rescan} type="button">
-              Rescan
-            </button>
-          )}
-          <button className="load-button" disabled={scanning} onClick={chooseDirectory} type="button">
-            {scanning ? <><span className="spinner" />Reading…</> : root ? "Change folder" : "Choose folder"}
+          <button className="select-all-button" disabled={scanning} onClick={rescan} type="button">
+            {scanning ? <><span className="spinner" />Reading…</> : "Rescan"}
           </button>
         </div>
       </div>
@@ -89,7 +84,7 @@ export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
               <p>
                 {skills.length
                   ? "Try a different search term."
-                  : "This folder contains no SKILL.md files. Pick the folder that holds your skill directories."}
+                  : "No SKILL.md files were found in your ~/.claude/skills folder."}
               </p>
             </div>
           )}

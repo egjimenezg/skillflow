@@ -3,9 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ConnectionResponse, PullRequest } from "./types";
 
 /**
- * The only module that calls `invoke`. Command names are stringly typed against
- * Rust, so keeping every call here means a rename in `src-tauri/src/lib.rs` has
- * exactly one place to follow it.
+ * Wraps the GitHub commands. Command names are stringly typed against Rust, so
+ * every `invoke` lives in `src/lib/tauri/` and a rename in
+ * `src-tauri/src/lib.rs` has exactly one place to follow it.
  *
  * The token is passed once, on connect, and is then owned by Rust. Every later
  * call addresses the account by id.

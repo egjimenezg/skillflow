@@ -1,4 +1,4 @@
-//! Reads a directory of Claude Code skills into an inventory.
+//! Reads the user's Claude Code skills (`~/.claude/skills`) into an inventory.
 //!
 //! A skill is a directory containing a `SKILL.md` whose YAML frontmatter
 //! carries at least a `name` and a `description`.
@@ -168,15 +168,37 @@ fn walk(directory: &Path, depth: usize, found: &mut Vec<Skill>) {
     }
 }
 
-/// Scans `root` for skills, sorted by name.
-pub fn scan(root: &str) -> Result<Vec<Skill>, String> {
-    let root = PathBuf::from(root);
+/// The user's skills inventory: where it was read from and what it holds.
+#[derive(Debug, Serialize)]
+pub struct Inventory {
+    pub root: String,
+    pub skills: Vec<Skill>,
+}
+
+/// Where Claude Code keeps the skills installed for this user.
+pub fn user_skills_directory(home: &Path) -> PathBuf {
+    home.join(".claude").join("skills")
+}
+
+/// Reads the skills under `root`, sorted by name.
+///
+/// A missing directory means no skills have been installed yet, so it yields
+/// an empty inventory rather than an error.
+pub fn read_inventory(root: &Path) -> Result<Inventory, String> {
+    let skills = if root.exists() { scan(root)? } else { Vec::new() };
+    Ok(Inventory {
+        root: root.to_string_lossy().to_string(),
+        skills,
+    })
+}
+
+fn scan(root: &Path) -> Result<Vec<Skill>, String> {
     if !root.is_dir() {
-        return Err("That path is not a directory.".into());
+        return Err(format!("{} is not a directory.", root.display()));
     }
 
     let mut found = Vec::new();
-    walk(&root, 0, &mut found);
+    walk(root, 0, &mut found);
     found.sort_by(|left, right| {
         left.name
             .to_lowercase()
@@ -187,72 +209,4 @@ pub fn scan(root: &str) -> Result<Vec<Skill>, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{frontmatter, parse_frontmatter, scan};
-
-    const SAMPLE: &str = "---\nname: access\ndescription: Manage Discord channel access: approve pairings, edit allowlists.\nuser-invocable: true\nallowed-tools:\n  - Read\n  - Write\n  - Bash(ls *)\n---\n\n# /discord:access\n";
-
-    #[test]
-    fn splits_frontmatter_from_body() {
-        let parsed = frontmatter(SAMPLE).unwrap();
-        assert!(parsed.starts_with("name: access"));
-        assert!(!parsed.contains("# /discord:access"));
-    }
-
-    #[test]
-    fn returns_none_without_frontmatter() {
-        assert_eq!(frontmatter("# Just a heading\n"), None);
-        assert_eq!(frontmatter("---\nname: unterminated\n"), None);
-    }
-
-    /// Descriptions routinely contain colons; only the first may split the key.
-    #[test]
-    fn keeps_colons_inside_values() {
-        let (scalars, _) = parse_frontmatter(frontmatter(SAMPLE).unwrap());
-        let description = scalars.iter().find(|(key, _)| key == "description").unwrap();
-        assert_eq!(
-            description.1,
-            "Manage Discord channel access: approve pairings, edit allowlists."
-        );
-    }
-
-    #[test]
-    fn reads_sequences_including_entries_with_spaces() {
-        let (_, sequences) = parse_frontmatter(frontmatter(SAMPLE).unwrap());
-        let tools = sequences.iter().find(|(key, _)| key == "allowed-tools").unwrap();
-        assert_eq!(tools.1, vec!["Read", "Write", "Bash(ls *)"]);
-    }
-
-    #[test]
-    fn strips_surrounding_quotes() {
-        let (scalars, _) = parse_frontmatter("name: \"quoted\"\ndescription: 'single'\n");
-        assert_eq!(scalars[0].1, "quoted");
-        assert_eq!(scalars[1].1, "single");
-    }
-
-    #[test]
-    fn rejects_a_path_that_is_not_a_directory() {
-        assert!(scan("/definitely/not/a/real/directory").is_err());
-    }
-}
-
-#[cfg(test)]
-mod local_scan {
-    /// Ad-hoc check against a real skills tree; machine-specific, so ignored.
-    #[test]
-    #[ignore]
-    fn scans_the_local_claude_directory() {
-        let home = std::env::var("HOME").unwrap();
-        let found = super::scan(&format!("{home}/.claude")).unwrap();
-        println!("found {} skills", found.len());
-        for skill in found.iter().take(6) {
-            println!(
-                "  {} [invocable={}] tools={:?}\n    {}",
-                skill.name,
-                skill.user_invocable,
-                skill.allowed_tools,
-                skill.description.chars().take(80).collect::<String>()
-            );
-        }
-    }
-}
+mod tests;

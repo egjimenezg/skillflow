@@ -45,7 +45,7 @@ export type PullRequest = {
   base: { ref: string };
 };
 
-/** A skill discovered by scanning a directory for `SKILL.md` files. */
+/** A skill discovered by scanning `~/.claude/skills` for `SKILL.md` files. */
 export type Skill = {
   /** Absolute path to the SKILL.md; unique within an inventory. */
   id: string;
@@ -55,4 +55,11 @@ export type Skill = {
   source: string;
   user_invocable: boolean;
   allowed_tools: string[];
+};
+
+/** The user's skills and the directory they were read from. */
+export type SkillInventory = {
+  /** Absolute path to the user's `~/.claude/skills`. */
+  root: string;
+  skills: Skill[];
 };
