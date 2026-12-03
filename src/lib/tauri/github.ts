@@ -15,15 +15,24 @@ export async function connectGitHubAccount(token: string): Promise<ConnectionRes
   return invoke<ConnectionResponse>("connect_github_account", { token: token.trim() });
 }
 
+/**
+ * Connects the account the GitHub CLI is logged in to (`gh auth login`). Every
+ * later call for it runs through `gh`, so no token exists on Skillflow's side.
+ */
+export async function connectGitHubCliAccount(): Promise<ConnectionResponse> {
+  return invoke<ConnectionResponse>("connect_github_cli_account");
+}
+
 export async function disconnectGitHubAccount(accountId: number): Promise<void> {
   return invoke("disconnect_github_account", { accountId });
 }
 
-export async function listAuthoredPullRequests(params: {
+/** Every pull request in the given repositories, whoever opened it. */
+export async function listPullRequests(params: {
   accountId: number;
   repositories: string[];
 }): Promise<PullRequest[]> {
-  return invoke<PullRequest[]>("list_authored_pull_requests", params);
+  return invoke<PullRequest[]>("list_pull_requests", params);
 }
 
 /** Commands reject with a plain string; anything else is unexpected. */

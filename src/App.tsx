@@ -1,51 +1,35 @@
-import { FormEvent, ReactNode, useMemo, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+import { ChevronRightIcon, LockIcon, PullIcon, SearchIcon, SkillIcon } from "./components/icons";
 import type { ConnectedAccount } from "./features/accounts/types";
 import {
+  authorFilters,
   countByFilter,
+  filterByAuthor,
   filterPullRequests,
+  isAuthoredBy,
   filters,
   pullRequestStatus,
+  type AuthorFilter,
   type Filter,
 } from "./features/pull-requests/filters";
+import { acceptsWorkflow, pullRequestKey } from "./features/pull-requests/identity";
+import { PullRequestWorkspace } from "./features/pull-requests/PullRequestWorkspace";
 import { filterRepositories } from "./features/repositories/filters";
 import { SkillInventory } from "./features/skills/SkillInventory";
+import { emptyWorkflow, nodeCount } from "./features/workflows/graph";
+import { useWorkflows } from "./features/workflows/hooks/useWorkflows";
 import { relativeDate } from "./lib/date";
 import {
   commandErrorMessage,
   connectGitHubAccount,
+  connectGitHubCliAccount,
   disconnectGitHubAccount,
-  listAuthoredPullRequests,
+  listPullRequests,
 } from "./lib/tauri/github";
-import type { PullRequest } from "./lib/tauri/types";
+import type { ConnectionMethod, ConnectionResponse, PullRequest } from "./lib/tauri/types";
 import "./App.css";
-
-function Icon({ children, size = 18 }: { children: ReactNode; size?: number }) {
-  return <svg aria-hidden="true" className="icon" fill="none" height={size} viewBox="0 0 24 24" width={size}>{children}</svg>;
-}
-
-const PullIcon = ({ size }: { size?: number }) => (
-  <Icon size={size}>
-    <circle cx="6" cy="5" r="2.5" stroke="currentColor" strokeWidth="2" />
-    <circle cx="18" cy="18" r="2.5" stroke="currentColor" strokeWidth="2" />
-    <path d="M6 8v11M18 15V9a4 4 0 0 0-4-4h-2m0 0 3-3m-3 3 3 3" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-  </Icon>
-);
-
-const SearchIcon = () => (
-  <Icon size={17}>
-    <circle cx="11" cy="11" r="6" stroke="currentColor" strokeWidth="2" />
-    <path d="m16 16 4 4" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
-  </Icon>
-);
-
-const SkillIcon = ({ size }: { size?: number }) => (
-  <Icon size={size}>
-    <path d="M12 3 4 7v6c0 4 3.4 7.2 8 8 4.6-.8 8-4 8-8V7l-8-4Z" stroke="currentColor" strokeLinejoin="round" strokeWidth="2" />
-    <path d="m9 12 2 2 4-4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-  </Icon>
-);
 
 type View = "pull-requests" | "skills";
 
@@ -58,11 +42,14 @@ function App() {
   const [repositoryQuery, setRepositoryQuery] = useState("");
   const [pullRequests, setPullRequests] = useState<PullRequest[]>([]);
   const [activeFilter, setActiveFilter] = useState<Filter>("all");
+  const [authorFilter, setAuthorFilter] = useState<AuthorFilter>("everyone");
   const [query, setQuery] = useState("");
-  const [connecting, setConnecting] = useState(false);
+  const [connectingWith, setConnectingWith] = useState<ConnectionMethod | null>(null);
   const [loadingPullRequests, setLoadingPullRequests] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [openedPullRequest, setOpenedPullRequest] = useState<PullRequest | null>(null);
+  const workflows = useWorkflows();
 
   const activeAccount = accounts.find((account) => account.id === activeAccountId) ?? null;
   const visibleRepositories = useMemo(
@@ -70,33 +57,44 @@ function App() {
     [activeAccount, repositoryQuery],
   );
 
-  const counts = useMemo(() => countByFilter(pullRequests), [pullRequests]);
+  const viewerLogin = activeAccount?.login ?? "";
+  const authorScopedPullRequests = useMemo(
+    () => filterByAuthor(pullRequests, authorFilter, viewerLogin),
+    [authorFilter, pullRequests, viewerLogin],
+  );
+
+  const counts = useMemo(() => countByFilter(authorScopedPullRequests), [authorScopedPullRequests]);
 
   const visiblePullRequests = useMemo(
-    () => filterPullRequests(pullRequests, activeFilter, query),
-    [activeFilter, pullRequests, query],
+    () => filterPullRequests(authorScopedPullRequests, activeFilter, query),
+    [activeFilter, authorScopedPullRequests, query],
   );
 
   function updateActiveAccount(update: (account: ConnectedAccount) => ConnectedAccount) {
     setAccounts((current) => current.map((account) => account.id === activeAccountId ? update(account) : account));
   }
 
-  async function connectAccount(event: FormEvent) {
+  async function connectWithToken(event: FormEvent) {
     event.preventDefault();
     if (!tokenInput.trim()) {
       setError("Enter a fine-grained personal access token.");
       return;
     }
-    setConnecting(true);
+    await connectAccount("token", () => connectGitHubAccount(tokenInput));
+  }
+
+  async function connectAccount(method: ConnectionMethod, connect: () => Promise<ConnectionResponse>) {
+    setConnectingWith(method);
     setError("");
     try {
-      const result = await connectGitHubAccount(tokenInput);
+      const result = await connect();
       const existing = accounts.find((account) => account.id === result.account.id);
       const availableNames = new Set(result.repositories.map((repository) => repository.full_name));
       const connected: ConnectedAccount = {
         ...result.account,
         repositories: result.repositories,
         selectedRepositories: existing?.selectedRepositories.filter((name) => availableNames.has(name)) ?? [],
+        connectedWith: result.connectedWith,
       };
       setAccounts((current) => [...current.filter((account) => account.id !== connected.id), connected]);
       setActiveAccountId(connected.id);
@@ -104,11 +102,12 @@ function App() {
       setShowConnect(false);
       setPullRequests([]);
       setHasLoaded(false);
+      setOpenedPullRequest(null);
       setRepositoryQuery("");
     } catch (reason) {
       setError(commandErrorMessage(reason, "Unable to connect this GitHub account."));
     } finally {
-      setConnecting(false);
+      setConnectingWith(null);
     }
   }
 
@@ -118,6 +117,7 @@ function App() {
     setRepositoryQuery("");
     setPullRequests([]);
     setHasLoaded(false);
+    setOpenedPullRequest(null);
     setError("");
   }
 
@@ -134,6 +134,7 @@ function App() {
     setShowConnect(remaining.length === 0);
     setPullRequests([]);
     setHasLoaded(false);
+    setOpenedPullRequest(null);
     setError("");
   }
 
@@ -169,12 +170,13 @@ function App() {
     setLoadingPullRequests(true);
     setError("");
     try {
-      const results = await listAuthoredPullRequests({
+      const results = await listPullRequests({
         accountId: activeAccount.id,
         repositories: activeAccount.selectedRepositories,
       });
       setPullRequests(results);
       setHasLoaded(true);
+      setOpenedPullRequest(null);
       setActiveFilter("all");
       setQuery("");
     } catch (reason) {
@@ -186,6 +188,11 @@ function App() {
     }
   }
 
+  function openPullRequest(pullRequest: PullRequest) {
+    if (acceptsWorkflow(pullRequest)) setOpenedPullRequest(pullRequest);
+    else void openUrl(pullRequest.html_url);
+  }
+
   const allVisibleSelected = Boolean(visibleRepositories.length)
     && visibleRepositories.every((repository) => activeAccount?.selectedRepositories.includes(repository.full_name));
 
@@ -193,10 +200,12 @@ function App() {
   // that read `activeAccount` still test it inline so it narrows to non-null.
   const showingPullRequests = view === "pull-requests";
   const showingSkills = view === "skills";
-  const showConnectForm = showingPullRequests && showConnect;
-  const showError = showingPullRequests && Boolean(error);
-  const showRepositoryPicker = showingPullRequests && !showConnect;
-  const showResults = showingPullRequests && hasLoaded && Boolean(activeAccount);
+  const showWorkspace = showingPullRequests && Boolean(openedPullRequest);
+  const showingPullRequestList = showingPullRequests && !openedPullRequest;
+  const showConnectForm = showingPullRequestList && showConnect;
+  const showError = showingPullRequestList && Boolean(error);
+  const showRepositoryPicker = showingPullRequestList && !showConnect;
+  const showResults = showingPullRequestList && hasLoaded && Boolean(activeAccount);
   const showEmptyState = showingPullRequests && !activeAccount && !showConnect;
 
   return (
@@ -222,24 +231,31 @@ function App() {
         <header className="page-header">
           {showingSkills
             ? <div><p className="eyebrow">LOCAL</p><h1>Skills</h1><p className="page-description">Read the skills available to build flows from.</p></div>
-            : <div><p className="eyebrow">GITHUB</p><h1>My pull requests</h1><p className="page-description">Choose the repositories that belong in this view.</p></div>}
-          {showingPullRequests && activeAccount && <div className="account-badge"><img alt="" src={activeAccount.avatar_url} /><span><strong>{activeAccount.name || activeAccount.login}</strong><small>@{activeAccount.login}</small></span></div>}
+            : <div><p className="eyebrow">GITHUB</p><h1>Pull requests</h1><p className="page-description">{showWorkspace ? "Assign skills to this pull request and review what they find." : "Choose the repositories that belong in this view."}</p></div>}
+          {showingPullRequests && activeAccount && <div className="account-badge"><img alt="" src={activeAccount.avatar_url} /><span><strong>{activeAccount.name || activeAccount.login}</strong><small>@{activeAccount.login}{activeAccount.connectedWith === "githubCli" && " · via GitHub CLI"}</small></span></div>}
         </header>
 
         {showConnectForm && (
           <section className="connection-card" aria-labelledby="connect-title">
             <div className="connection-copy">
               <div className="github-mark" aria-hidden="true">GH</div>
-              <div><h2 id="connect-title">Connect a GitHub account</h2><p>Use a fine-grained token with Metadata and Pull requests read access. The token is held by Skillflow&rsquo;s native layer, never by this window, and is cleared when the app closes.</p></div>
+              <div><h2 id="connect-title">Connect a GitHub account</h2><p>Use a fine-grained token with read access to Metadata and Pull requests, and Skillflow&rsquo;s native layer holds it, never this window, until the app closes. Or let the GitHub CLI make the calls with its own login, and Skillflow never holds a token at all. Either way, workflows check pull requests out with the GitHub CLI&rsquo;s login.</p></div>
               {accounts.length > 0 && <button className="close-button" aria-label="Close account connection" onClick={() => setShowConnect(false)} type="button">×</button>}
             </div>
-            <form className="token-form" onSubmit={connectAccount}>
+            <form className="token-form" onSubmit={connectWithToken}>
               <label>
                 <span>Fine-grained personal access token</span>
-                <div className="input-wrap"><Icon size={17}><rect height="8" rx="2" stroke="currentColor" strokeWidth="2" width="14" x="5" y="11" /><path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" strokeWidth="2" /></Icon><input aria-label="GitHub fine-grained personal access token" autoComplete="off" onChange={(event) => setTokenInput(event.target.value)} placeholder="github_pat_..." type="password" value={tokenInput} /></div>
+                <div className="input-wrap"><LockIcon /><input aria-label="GitHub fine-grained personal access token" autoComplete="off" onChange={(event) => setTokenInput(event.target.value)} placeholder="github_pat_..." type="password" value={tokenInput} /></div>
               </label>
-              <button className="load-button" disabled={connecting} type="submit">{connecting ? <><span className="spinner" />Discovering repositories…</> : "Connect account"}</button>
+              <button className="load-button" disabled={connectingWith !== null} type="submit">{connectingWith === "token" ? <><span className="spinner" />Discovering repositories…</> : "Connect account"}</button>
             </form>
+            <div className="cli-connect">
+              <span className="cli-connect-divider">or</span>
+              <button className="select-all-button" disabled={connectingWith !== null} onClick={() => connectAccount("githubCli", connectGitHubCliAccount)} type="button">
+                {connectingWith === "githubCli" ? <><span className="spinner" />Connecting through the GitHub CLI…</> : "Use GitHub CLI login"}
+              </button>
+              <small>Uses the account from <code>gh auth login</code>, for organizations that block fine-grained tokens.</small>
+            </div>
           </section>
         )}
 
@@ -248,7 +264,7 @@ function App() {
         {showRepositoryPicker && activeAccount && (
           <section className="repository-card" aria-labelledby="repository-title">
             <div className="repository-header">
-              <div><p className="section-kicker">CUSTOMIZE VIEW</p><h2 id="repository-title">Choose repositories</h2><p>Only pull requests opened by @{activeAccount.login} will be included.</p></div>
+              <div><p className="section-kicker">CUSTOMIZE VIEW</p><h2 id="repository-title">Choose repositories</h2><p>Pull requests from everyone are loaded; use the Mine filter to see only those opened by @{activeAccount.login}.</p></div>
               <button className="disconnect-button" onClick={disconnectAccount} type="button">Disconnect account</button>
             </div>
             <div className="repository-toolbar">
@@ -272,7 +288,7 @@ function App() {
             </div>
             <div className="repository-actions">
               <p>Selections are kept separately for each connected account.</p>
-              <button className="load-button" disabled={loadingPullRequests || !activeAccount.selectedRepositories.length} onClick={loadPullRequests} type="button">{loadingPullRequests ? <><span className="spinner" />Loading authored PRs…</> : <>Load my pull requests <span className="button-count">{activeAccount.selectedRepositories.length}</span></>}</button>
+              <button className="load-button" disabled={loadingPullRequests || !activeAccount.selectedRepositories.length} onClick={loadPullRequests} type="button">{loadingPullRequests ? <><span className="spinner" />Loading pull requests…</> : <>Load pull requests <span className="button-count">{activeAccount.selectedRepositories.length}</span></>}</button>
             </div>
           </section>
         )}
@@ -283,26 +299,33 @@ function App() {
               <div className="filter-tabs" role="tablist" aria-label="Filter pull requests">
                 {filters.map((filter) => <button aria-selected={activeFilter === filter.value} className={activeFilter === filter.value ? "selected" : ""} key={filter.value} onClick={() => setActiveFilter(filter.value)} role="tab" type="button">{filter.label}<span>{counts[filter.value]}</span></button>)}
               </div>
+              <div aria-label="Filter by author" className="kind-toggle author-toggle" role="radiogroup">
+                {authorFilters.map((option) => <button aria-checked={authorFilter === option.value} className={authorFilter === option.value ? "selected" : ""} key={option.value} onClick={() => setAuthorFilter(option.value)} role="radio" type="button">{option.label}</button>)}
+              </div>
               <div className="search-box"><SearchIcon /><input aria-label="Search pull requests" onChange={(event) => setQuery(event.target.value)} placeholder="Search pull requests…" value={query} /></div>
             </div>
             <div className="pr-list">
               {visiblePullRequests.length ? visiblePullRequests.map((pr) => {
                 const status = pullRequestStatus(pr);
+                const assignedSkills = nodeCount(workflows[pullRequestKey(pr)] ?? emptyWorkflow);
                 return (
-                  <button className="pr-row" key={pr.id} onClick={() => openUrl(pr.html_url)} type="button">
+                  <button className="pr-row" key={pr.id} onClick={() => openPullRequest(pr)} title={acceptsWorkflow(pr) ? "Configure this pull request's skill workflow" : "Open on GitHub"} type="button">
                     <div className={`pr-status ${status}`}><PullIcon size={18} /></div>
-                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}</div><p>{pr.repository_full_name} · #{pr.number} · opened {relativeDate(pr.created_at)}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
+                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}{assignedSkills > 0 && <span className="workflow-badge">{assignedSkills} skill{assignedSkills === 1 ? "" : "s"}</span>}</div><p>{pr.repository_full_name} · #{pr.number} · <span className="pr-author"><img alt="" src={pr.user.avatar_url} />{isAuthoredBy(pr, viewerLogin) ? "you" : `@${pr.user.login}`}</span> · opened {relativeDate(pr.created_at)}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
                     <span className={`state-label ${status}`}><span />{status}</span>
                     <span className="updated">Updated {relativeDate(pr.updated_at)}</span>
-                    <Icon size={17}><path d="m9 18 6-6-6-6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" /></Icon>
+                    <ChevronRightIcon />
                   </button>
                 );
-              }) : <div className="empty-results"><PullIcon size={26} /><h3>No matching pull requests</h3><p>{pullRequests.length ? "Try a different status or search term." : "This account has not opened a pull request in the selected repositories."}</p></div>}
+              }) : <div className="empty-results"><PullIcon size={26} /><h3>No matching pull requests</h3><p>{authorScopedPullRequests.length ? "Try a different status or search term." : authorFilter === "mine" && pullRequests.length ? `@${viewerLogin} has not opened a pull request in the selected repositories.` : "The selected repositories have no pull requests."}</p></div>}
             </div>
           </section>
         )}
 
         {showEmptyState && <section className="empty-state"><div className="empty-illustration"><PullIcon size={34} /></div><h2>Connect your first GitHub account</h2><p>Add a fine-grained token to discover and select the repositories you can access.</p></section>}
+        {showWorkspace && openedPullRequest && activeAccount && (
+          <PullRequestWorkspace accountId={activeAccount.id} key={pullRequestKey(openedPullRequest)} onBack={() => setOpenedPullRequest(null)} pullRequest={openedPullRequest} />
+        )}
         {showingSkills && <SkillInventory searchIcon={<SearchIcon />} />}
       </main>
     </div>
