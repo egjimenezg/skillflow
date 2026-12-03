@@ -5,7 +5,9 @@ import { ArrowLeftIcon, ExternalLinkIcon, PlayIcon, PullIcon } from "../../compo
 import { relativeDate } from "../../lib/date";
 import type { PullRequest } from "../../lib/tauri/types";
 import { FindingsReview } from "../workflow-runs/FindingsReview";
-import type { StepStatus } from "../workflow-runs/types";
+import { totalCostUsd } from "../workflow-runs/runsReducer";
+import { formatCost } from "../workflow-runs/StepDetails";
+import type { RunStep, WorkflowRun } from "../workflow-runs/types";
 import { useWorkflowRun } from "../workflow-runs/WorkflowRunsProvider";
 import { nodeCount } from "../workflows/graph";
 import { SkillAssignment } from "../workflows/SkillAssignment";
@@ -15,23 +17,27 @@ import { pullRequestKey } from "./identity";
 
 type Tab = "skills" | "workflow" | "findings";
 
-/** Configures, runs (mocked) and reviews the skill workflow of one open pull request. */
-export function PullRequestWorkspace({ pullRequest, onBack }: { pullRequest: PullRequest; onBack: () => void }) {
+/** Configures, runs and reviews the skill workflow of one open pull request. */
+export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
+  pullRequest: PullRequest;
+  /** The account whose token fetches the pull request for a run. */
+  accountId: number;
+  onBack: () => void;
+}) {
   const key = pullRequestKey(pullRequest);
   const { workflow, ...workflowActions } = useWorkflow(key);
-  const { run, running, start, decide, setAddressInNextUpdate } = useWorkflowRun(key);
+  const { run, running, start, cancel, decide, setAddressInNextUpdate } = useWorkflowRun(key);
   const [tab, setTab] = useState<Tab>("skills");
 
-  const statusByNode = useMemo(
-    () => new Map<string, StepStatus>((run?.steps ?? []).map((step) => [step.nodeId, step.status])),
+  const stepsByNode = useMemo(
+    () => new Map<string, RunStep>((run?.steps ?? []).map((step) => [step.nodeId, step])),
     [run?.steps],
   );
   const skillCount = nodeCount(workflow);
   const pendingFindings = run ? run.findings.filter((finding) => run.reviews[finding.id]?.decision === "pending").length : 0;
-  const completedSteps = run?.steps.filter((step) => step.status === "succeeded" || step.status === "failed").length ?? 0;
 
   function startRun() {
-    start(workflow);
+    start({ pullRequest, accountId }, workflow);
     setTab("workflow");
   }
 
@@ -49,14 +55,18 @@ export function PullRequestWorkspace({ pullRequest, onBack }: { pullRequest: Pul
         <div className="pr-status open"><PullIcon size={18} /></div>
         <div className="workspace-title">
           <div className="pr-title-line"><h2 id="workspace-title">{pullRequest.title}</h2>{pullRequest.draft && <span className="draft-badge">Draft</span>}</div>
-          <p>{pullRequest.repository_full_name} · #{pullRequest.number} · updated {relativeDate(pullRequest.updated_at)}</p>
+          <p>{pullRequest.repository_full_name} · #{pullRequest.number} · by @{pullRequest.user.login} · updated {relativeDate(pullRequest.updated_at)}</p>
           <div className="branch-line"><code>{pullRequest.head.ref}</code><span>→</span><code>{pullRequest.base.ref}</code></div>
         </div>
         <div className="workspace-actions">
           <button className="select-all-button with-icon" onClick={() => openUrl(pullRequest.html_url)} type="button"><ExternalLinkIcon />GitHub</button>
-          <button className="load-button" disabled={!skillCount || running} onClick={startRun} title="Simulates a run with mock results; no skill is executed." type="button">
-            {running ? <><span className="spinner" />Running {completedSteps + 1} of {run?.steps.length}…</> : <><PlayIcon />Run workflow <span className="mock-tag">mock</span></>}
-          </button>
+          {running && run ? (
+            <button className="select-all-button" onClick={() => cancel(run.id)} type="button">Cancel run</button>
+          ) : (
+            <button className="load-button" disabled={!skillCount} onClick={startRun} title="Runs each skill with Claude Code in a checkout of this pull request." type="button">
+              <PlayIcon />Run workflow
+            </button>
+          )}
         </div>
       </header>
 
@@ -66,23 +76,35 @@ export function PullRequestWorkspace({ pullRequest, onBack }: { pullRequest: Pul
             {option.label}{option.count !== null && <span>{option.count}</span>}
           </button>
         ))}
-        {run && (
-          <span className="run-status">
-            {running ? "Run in progress" : `Last run finished ${relativeDate(run.finishedAt ?? run.startedAt)}`} · mock results
-          </span>
-        )}
+        {run && <RunStatus run={run} running={running} />}
       </div>
+      {run?.error && <p className="run-error" role="alert">{run.error}</p>}
 
       {tab === "skills" && <SkillAssignment actions={workflowActions} onOpenGraph={() => setTab("workflow")} workflow={workflow} />}
-      {tab === "workflow" && <WorkflowEditor actions={workflowActions} statusByNode={statusByNode} workflow={workflow} />}
+      {tab === "workflow" && <WorkflowEditor actions={workflowActions} stepsByNode={stepsByNode} workflow={workflow} />}
       {tab === "findings" && (run ? (
         <FindingsReview onDecide={decide} onSchedule={setAddressInNextUpdate} run={run} running={running} />
       ) : (
         <div className="panel"><div className="no-repositories">
           <h3>No findings yet</h3>
-          <p>{skillCount ? "Run the workflow to see what its review skills report. Results are mock data for now." : "Assign skills to this pull request, then run its workflow."}</p>
+          <p>{skillCount ? "Run the workflow to see what its review skills report." : "Assign skills to this pull request, then run its workflow."}</p>
         </div></div>
       ))}
     </section>
+  );
+}
+
+function RunStatus({ run, running }: { run: WorkflowRun; running: boolean }) {
+  const finishedSteps = run.steps.filter((step) => step.status !== "waiting" && step.status !== "running").length;
+  const cost = totalCostUsd(run);
+  const parts = running
+    ? [run.statusMessage ?? "Running…", `${finishedSteps} of ${run.steps.length} done`]
+    : [`Last run finished ${relativeDate(run.finishedAt ?? run.startedAt)}`];
+  if (cost > 0) parts.push(formatCost(cost));
+  return (
+    <span className="run-status" title={run.worktreePath ? `Checked out at ${run.worktreePath}` : undefined}>
+      {running && <span className="spinner" />}
+      {parts.join(" · ")}
+    </span>
   );
 }

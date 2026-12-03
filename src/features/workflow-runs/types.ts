@@ -3,39 +3,26 @@
  * found. A run is kept separate from the workflow definition: it snapshots the
  * steps it ran, so editing the graph afterwards leaves its findings intact.
  */
+import type { Finding } from "../../lib/tauri/types";
 import type { PullRequestKey, SkillKind } from "../workflows/types";
 
-export type StepStatus = "waiting" | "running" | "succeeded" | "failed";
+export type { Finding, FindingSeverity, RunEvent, SuggestedChange } from "../../lib/tauri/types";
+
+/** `skipped`: a step after a failed or cancelled one, which never started. */
+export type StepStatus = "waiting" | "running" | "succeeded" | "failed" | "cancelled" | "skipped";
 
 export type RunStep = {
   nodeId: string;
   skillName: string;
   kind: SkillKind;
   status: StepStatus;
-  /** What a transform skill changed, or how many findings a review produced. */
+  /** What a transform skill changed, how many findings a review produced, or why it failed. */
   summary: string | null;
-};
-
-export type FindingSeverity = "important" | "minor" | "nit";
-
-export type SuggestedChange = {
-  description: string;
-  /** Unified diff lines, each starting with `+`, `-` or a space. */
-  diff: string;
-};
-
-export type Finding = {
-  id: string;
-  /** The workflow node (review skill) that reported this finding. */
-  nodeId: string;
-  skillName: string;
-  severity: FindingSeverity;
-  category: string;
-  title: string;
-  explanation: string;
-  file: string;
-  line: number;
-  suggestedChange: SuggestedChange | null;
+  /** The Claude Code session that ran the step; `claude --resume <id>` reopens it. */
+  sessionId: string | null;
+  /** The most recent things the step did, oldest first. */
+  activity: string[];
+  costUsd: number | null;
 };
 
 export type FindingDecision = "pending" | "accepted" | "rejected";
@@ -54,14 +41,15 @@ export type WorkflowRun = {
   pullRequestKey: PullRequestKey;
   startedAt: string;
   finishedAt: string | null;
+  /** What the run is doing before and between steps. */
+  statusMessage: string | null;
+  /** Where the pull request is checked out; transform edits stay here. */
+  worktreePath: string | null;
+  headSha: string | null;
+  /** Why the run stopped early, if it did. */
+  error: string | null;
   /** In execution order. */
   steps: RunStep[];
   findings: Finding[];
   reviews: Record<string, FindingReview>;
 };
-
-/** Progress reported by a runner; shaped so a Tauri event channel can deliver it later. */
-export type RunEvent =
-  | { type: "stepStarted"; nodeId: string }
-  | { type: "stepFinished"; nodeId: string; status: "succeeded" | "failed"; summary: string; findings: Finding[] }
-  | { type: "runFinished"; finishedAt: string };

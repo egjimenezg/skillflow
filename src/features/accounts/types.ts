@@ -1,4 +1,4 @@
-import type { GitHubUser, Repository } from "../../lib/tauri/types";
+import type { ConnectionMethod, GitHubUser, Repository } from "../../lib/tauri/types";
 
 /**
  * A connected account plus the local state Skillflow keeps alongside it.
@@ -10,4 +10,5 @@ import type { GitHubUser, Repository } from "../../lib/tauri/types";
 export type ConnectedAccount = GitHubUser & {
   repositories: Repository[];
   selectedRepositories: string[];
+  connectedWith: ConnectionMethod;
 };

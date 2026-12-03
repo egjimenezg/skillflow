@@ -17,7 +17,8 @@ import {
 } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { StepStatus } from "../workflow-runs/types";
+import { StepDetails } from "../workflow-runs/StepDetails";
+import type { RunStep, StepStatus } from "../workflow-runs/types";
 import { useSharedSkillInventory } from "../skills/SkillInventoryProvider";
 import { checkConnection, executionStages, predecessorsOf, successorsOf, type ConnectionCheck } from "./graph";
 import { toFlowEdges, toFlowNodes, type FlowContext, type SkillFlowNode } from "./flowAdapter";
@@ -55,7 +56,12 @@ function draggedConnection(state: FinalConnectionState) {
     : { from: state.toNode.id, to: state.fromNode.id };
 }
 
-function NodeInspector({ workflow, nodeId, actions }: { workflow: Workflow; nodeId: string; actions: WorkflowActions }) {
+function NodeInspector({ workflow, nodeId, actions, lastRunStep }: {
+  workflow: Workflow;
+  nodeId: string;
+  actions: WorkflowActions;
+  lastRunStep: RunStep | undefined;
+}) {
   const { skills } = useSharedSkillInventory();
   const node = workflow.nodes[nodeId];
   const skill = skills.find((candidate) => candidate.id === node.skillId);
@@ -75,6 +81,7 @@ function NodeInspector({ workflow, nodeId, actions }: { workflow: Workflow; node
       <p className="inspector-label">Runs before</p>
       <p className="inspector-value">{runsBefore.length ? runsBefore.join(", ") : "Nothing — it ends the workflow"}</p>
       <button className="danger-button" onClick={() => actions.removeNodes([nodeId])} type="button">Remove from workflow</button>
+      {lastRunStep && <StepDetails step={lastRunStep} />}
     </div>
   );
 }
@@ -94,12 +101,17 @@ function EditingHelp() {
 }
 
 /** The interactive graph of one pull request's workflow. */
-export function WorkflowEditor({ workflow, actions, statusByNode }: {
+export function WorkflowEditor({ workflow, actions, stepsByNode }: {
   workflow: Workflow;
   actions: WorkflowActions;
-  statusByNode: Map<string, StepStatus>;
+  /** The latest run's steps, to show each node's status and last result. */
+  stepsByNode: Map<string, RunStep>;
 }) {
   const missingNodes = useMissingSkillNodes(workflow);
+  const statusByNode = useMemo(
+    () => new Map<string, StepStatus>([...stepsByNode].map(([nodeId, step]) => [nodeId, step.status])),
+    [stepsByNode],
+  );
   const context: FlowContext = useMemo(() => ({ statusByNode, missingNodes }), [missingNodes, statusByNode]);
   const [nodes, setNodes] = useState<SkillFlowNode[]>(() => toFlowNodes(workflow, context, []));
   const [edges, setEdges] = useState<Edge[]>(() => toFlowEdges(workflow, context, []));
@@ -221,7 +233,7 @@ export function WorkflowEditor({ workflow, actions, statusByNode }: {
       </div>
       <aside className="editor-sidebar">
         {selectedNodes.length === 1
-          ? <NodeInspector actions={actions} nodeId={selectedNodes[0].id} workflow={workflow} />
+          ? <NodeInspector actions={actions} lastRunStep={stepsByNode.get(selectedNodes[0].id)} nodeId={selectedNodes[0].id} workflow={workflow} />
           : <EditingHelp />}
       </aside>
     </div>

@@ -24,9 +24,13 @@ export type Repository = {
   owner: { login: string; avatar_url: string };
 };
 
+/** How an account was connected: a pasted token, or the GitHub CLI's login. */
+export type ConnectionMethod = "token" | "githubCli";
+
 export type ConnectionResponse = {
   account: GitHubUser;
   repositories: Repository[];
+  connectedWith: ConnectionMethod;
 };
 
 export type PullRequest = {
@@ -63,3 +67,50 @@ export type SkillInventory = {
   root: string;
   skills: Skill[];
 };
+
+/** Mirrors `findings::Finding` in `src-tauri/src/runs/findings.rs`. */
+export type FindingSeverity = "important" | "minor" | "nit";
+
+export type SuggestedChange = {
+  description: string;
+  /** Unified diff lines, each starting with `+`, `-` or a space. */
+  diff: string;
+};
+
+export type Finding = {
+  /** `${runId}:${nodeId}:${index}` */
+  id: string;
+  /** The workflow node (review skill) that reported this finding. */
+  nodeId: string;
+  skillName: string;
+  severity: FindingSeverity;
+  category: string;
+  title: string;
+  explanation: string;
+  file: string;
+  /** 0 when the finding applies to the whole file. */
+  line: number;
+  suggestedChange: SuggestedChange | null;
+};
+
+/** What `start_workflow_run` runs: the steps of one workflow, in execution order. */
+export type RunRequest = {
+  runId: string;
+  accountId: number;
+  repository: string;
+  pullNumber: number;
+  baseRef: string;
+  steps: { nodeId: string; skillName: string; kind: "transform" | "review" }[];
+};
+
+export type StepOutcome = "succeeded" | "failed" | "cancelled";
+
+/** Mirrors `RunEvent` in `src-tauri/src/runs.rs`; `runFinished` is always last. */
+export type RunEvent =
+  | { type: "runStatus"; message: string }
+  | { type: "checkoutReady"; worktreePath: string; headSha: string }
+  | { type: "stepStarted"; nodeId: string }
+  | { type: "stepSession"; nodeId: string; sessionId: string }
+  | { type: "stepActivity"; nodeId: string; text: string }
+  | { type: "stepFinished"; nodeId: string; status: StepOutcome; summary: string; findings: Finding[]; costUsd: number | null }
+  | { type: "runFinished"; error: string | null };

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { PullRequestKey } from "../workflows/types";
-import { workflowRunsReducer, type WorkflowRunsState } from "./runsReducer";
-import type { Finding, WorkflowRun } from "./types";
+import { ACTIVITY_LIMIT, workflowRunsReducer, type WorkflowRunsState } from "./runsReducer";
+import type { Finding, RunEvent, RunStep, WorkflowRun } from "./types";
 
 const pullRequestKey: PullRequestKey = "octo/app#7";
 
@@ -19,6 +19,15 @@ const finding: Finding = {
   suggestedChange: null,
 };
 
+const receivedAt = "2026-12-02T10:01:00Z";
+
+function step(nodeId: string, overrides: Partial<RunStep> = {}): RunStep {
+  return {
+    nodeId, skillName: nodeId, kind: "review", status: "waiting",
+    summary: null, sessionId: null, activity: [], costUsd: null, ...overrides,
+  };
+}
+
 function stateWithRun(overrides: Partial<WorkflowRun> = {}): WorkflowRunsState {
   return {
     [pullRequestKey]: {
@@ -26,12 +35,20 @@ function stateWithRun(overrides: Partial<WorkflowRun> = {}): WorkflowRunsState {
       pullRequestKey,
       startedAt: "2026-12-02T10:00:00Z",
       finishedAt: null,
-      steps: [{ nodeId: "review", skillName: "code-review", kind: "review", status: "running", summary: null }],
+      statusMessage: null,
+      worktreePath: null,
+      headSha: null,
+      error: null,
+      steps: [step("review", { skillName: "code-review", status: "running" })],
       findings: [],
       reviews: {},
       ...overrides,
     },
   };
+}
+
+function progress(state: WorkflowRunsState, event: RunEvent, runId = "run-1") {
+  return workflowRunsReducer(state, { type: "runProgressed", pullRequestKey, runId, event, receivedAt });
 }
 
 function reviewOf(state: WorkflowRunsState) {
@@ -40,11 +57,8 @@ function reviewOf(state: WorkflowRunsState) {
 
 describe("workflowRunsReducer", () => {
   it("adds a finished step's findings as pending reviews", () => {
-    const state = workflowRunsReducer(stateWithRun(), {
-      type: "runProgressed",
-      pullRequestKey,
-      runId: "run-1",
-      event: { type: "stepFinished", nodeId: "review", status: "succeeded", summary: "1 finding", findings: [finding] },
+    const state = progress(stateWithRun(), {
+      type: "stepFinished", nodeId: "review", status: "succeeded", summary: "1 finding", findings: [finding], costUsd: 0.2,
     });
 
     expect({
@@ -52,7 +66,7 @@ describe("workflowRunsReducer", () => {
       findings: state[pullRequestKey]?.findings,
       review: reviewOf(state),
     }).toEqual({
-      step: { nodeId: "review", skillName: "code-review", kind: "review", status: "succeeded", summary: "1 finding" },
+      step: step("review", { skillName: "code-review", status: "succeeded", summary: "1 finding", costUsd: 0.2 }),
       findings: [finding],
       review: { decision: "pending", addressInNextUpdate: false },
     });
@@ -61,14 +75,43 @@ describe("workflowRunsReducer", () => {
   it("ignores events from a run that has been replaced", () => {
     const state = stateWithRun();
 
-    const next = workflowRunsReducer(state, {
-      type: "runProgressed",
-      pullRequestKey,
-      runId: "an-older-run",
-      event: { type: "runFinished", finishedAt: "2026-12-02T10:01:00Z" },
-    });
+    const next = progress(state, { type: "runFinished", error: null }, "an-older-run");
 
     expect(next).toBe(state);
+  });
+
+  it("records a step's session and keeps only its latest activity", () => {
+    let state = progress(stateWithRun(), { type: "stepSession", nodeId: "review", sessionId: "s-1" });
+    for (let index = 0; index < ACTIVITY_LIMIT + 2; index++) {
+      state = progress(state, { type: "stepActivity", nodeId: "review", text: `line ${index}` });
+    }
+    const updated = state[pullRequestKey]?.steps[0];
+
+    expect({ sessionId: updated?.sessionId, count: updated?.activity.length, first: updated?.activity[0] })
+      .toEqual({ sessionId: "s-1", count: ACTIVITY_LIMIT, first: "line 2" });
+  });
+
+  it("marks the steps a stopped run never finished as skipped", () => {
+    const state = progress(
+      stateWithRun({
+        statusMessage: "Running b…",
+        steps: [step("a", { status: "failed" }), step("b", { status: "running" }), step("c")],
+      }),
+      { type: "runFinished", error: "Stopped because a failed." },
+    );
+    const run = state[pullRequestKey];
+
+    expect({
+      finishedAt: run?.finishedAt,
+      statusMessage: run?.statusMessage,
+      error: run?.error,
+      statuses: run?.steps.map((each) => each.status),
+    }).toEqual({
+      finishedAt: receivedAt,
+      statusMessage: null,
+      error: "Stopped because a failed.",
+      statuses: ["failed", "skipped", "skipped"],
+    });
   });
 
   it("queues an accepted finding for the next update", () => {

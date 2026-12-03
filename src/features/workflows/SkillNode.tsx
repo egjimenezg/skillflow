@@ -9,6 +9,8 @@ const statusLabels: Record<StepStatus, string> = {
   running: "Running",
   succeeded: "Done",
   failed: "Failed",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
 };
 
 export function SkillNode({ data, selected }: NodeProps<SkillFlowNode>) {

@@ -1,0 +1,510 @@
+//! Runs one workflow step as its own `claude -p` process.
+//!
+//! Every step gets a fresh Claude Code session in the pull request's worktree,
+//! with permissions that match what the step is for: review steps can only
+//! read, transform steps can also edit. Progress arrives as `stream-json`
+//! lines; review findings arrive validated against `--json-schema`.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::watch;
+use tokio::time::{sleep_until, Instant};
+
+use crate::environment::Tools;
+use super::findings::{from_structured_output, report_schema, Finding};
+use super::{RunStepRequest, SkillKind, StepOutcome};
+
+/// Each step's spending cap, enforced by Claude Code itself.
+pub const STEP_BUDGET_USD: &str = "5";
+/// How long a step gets to end its turn after an interrupt before it is killed.
+const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
+const ACTIVITY_LENGTH: usize = 140;
+const SUMMARY_LENGTH: usize = 600;
+const STDERR_TAIL_LENGTH: usize = 2000;
+
+/// Only the user's own settings, skills and MCP servers load. The worktree may
+/// hold someone else's pull request, and a non-interactive run would otherwise
+/// run its `.claude/settings.json` hooks and `.mcp.json` servers without asking.
+const ISOLATION_ARGUMENTS: [&str; 3] = ["--setting-sources", "user", "--strict-mcp-config"];
+
+const READ_ONLY_TOOLS: &str = "Read,Grep,Glob,Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git status *)";
+const EDITING_TOOLS: &str = "Read,Grep,Glob,Edit,Write,Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git status *)";
+
+pub struct StepContext<'a> {
+    pub run_id: &'a str,
+    pub repository: &'a str,
+    pub pull_number: u64,
+    pub base_ref: &'a str,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct StepResult {
+    pub outcome: StepOutcome,
+    pub summary: String,
+    pub findings: Vec<Finding>,
+    pub cost_usd: Option<f64>,
+}
+
+impl StepResult {
+    pub fn failed(summary: impl Into<String>, cost_usd: Option<f64>) -> Self {
+        StepResult { outcome: StepOutcome::Failed, summary: summary.into(), findings: Vec::new(), cost_usd }
+    }
+}
+
+/// What a step reports while it runs.
+pub enum StepProgress {
+    Session(String),
+    Activity(String),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum StreamUpdate {
+    Session(String),
+    Activity(String),
+    Finished(ResultMessage),
+}
+
+/// The `result` event that ends a `claude -p` turn.
+#[derive(Debug, PartialEq, Clone)]
+pub struct ResultMessage {
+    pub succeeded: bool,
+    pub subtype: String,
+    pub text: String,
+    pub cost_usd: Option<f64>,
+    pub structured_output: Option<Value>,
+}
+
+/// The slash commands Claude Code offers in `directory`, skills included.
+///
+/// `/clear` in a fresh session needs no model turn, so this costs nothing; its
+/// `init` event lists the commands. Skill command names can't be derived from
+/// their folders (synced skills gain a plugin prefix), so they are looked up.
+pub async fn available_commands(tools: &Tools, directory: &Path) -> Result<Vec<String>, String> {
+    let output = base_command(tools, directory)
+        .args(["-p", "/clear", "--output-format", "stream-json", "--verbose", "--no-session-persistence"])
+        .args(ISOLATION_ARGUMENTS)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|error| format!("Could not start Claude Code: {error}"))?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(slash_commands_in_init)
+        .ok_or_else(|| {
+            format!(
+                "Claude Code did not start: {}",
+                last_line(&String::from_utf8_lossy(&output.stderr)).unwrap_or("no details")
+            )
+        })
+}
+
+fn slash_commands_in_init(line: &str) -> Option<Vec<String>> {
+    let event: Value = serde_json::from_str(line).ok()?;
+    if event.get("type")?.as_str()? != "system" || event.get("subtype")?.as_str()? != "init" {
+        return None;
+    }
+    let commands = event.get("slash_commands")?.as_array()?;
+    Some(commands.iter().filter_map(Value::as_str).map(str::to_string).collect())
+}
+
+/// Finds the command for a skill: its own name, or a single plugin-prefixed
+/// `plugin:name`. Two plugins offering the same name is ambiguous.
+pub fn resolve_command<'a>(commands: &'a [String], skill_name: &str) -> Option<&'a str> {
+    if let Some(exact) = commands.iter().find(|command| command.as_str() == skill_name) {
+        return Some(exact);
+    }
+    let suffix = format!(":{skill_name}");
+    let mut prefixed = commands.iter().filter(|command| command.ends_with(&suffix));
+    match (prefixed.next(), prefixed.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
+
+pub fn step_arguments(command: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
+    turn_arguments(&format!("/{command}"), kind, context)
+}
+
+/// A follow-up turn in a review step's session that asks for its findings
+/// through the structured output.
+pub fn report_arguments(session_id: &str, context: &StepContext) -> Vec<String> {
+    let mut arguments = turn_arguments(REPORT_PROMPT, SkillKind::Review, context);
+    arguments.extend(["--resume".into(), session_id.into()]);
+    arguments
+}
+
+const REPORT_PROMPT: &str = "Report every finding from your review above through the structured output tool, exactly \
+     as you found them, with file paths relative to the repository root. Report an empty list if there were none.";
+
+fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
+    let mut arguments: Vec<String> = vec![
+        "-p".into(),
+        prompt.into(),
+        "--output-format".into(),
+        "stream-json".into(),
+        "--verbose".into(),
+        "--append-system-prompt".into(),
+        step_instructions(kind, context),
+        "--max-budget-usd".into(),
+        STEP_BUDGET_USD.into(),
+        // Nobody can approve anything mid-run; deny instead of waiting.
+        "--permission-prompts".into(),
+        "none".into(),
+    ];
+    arguments.extend(ISOLATION_ARGUMENTS.map(String::from));
+    match kind {
+        SkillKind::Review => arguments.extend([
+            "--permission-mode".into(),
+            "dontAsk".into(),
+            "--allowedTools".into(),
+            READ_ONLY_TOOLS.into(),
+            "--json-schema".into(),
+            report_schema(),
+        ]),
+        SkillKind::Transform => arguments.extend([
+            "--permission-mode".into(),
+            "acceptEdits".into(),
+            "--allowedTools".into(),
+            EDITING_TOOLS.into(),
+        ]),
+    }
+    arguments
+}
+
+fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
+    let setting = format!(
+        "Skillflow is running this skill unattended on GitHub pull request {}#{}. \
+         The working directory is a checkout of the pull request's head commit, and the pull request's changes are \
+         `git diff origin/{}...HEAD`. Nobody can answer questions or approve actions during this run.",
+        context.repository, context.pull_number, context.base_ref
+    );
+    let task = match kind {
+        SkillKind::Review => {
+            "Report every finding through the structured output, with file paths relative to the repository root. \
+             Include a suggestedChange only when the fix is clear. Don't edit files."
+        }
+        SkillKind::Transform => {
+            "Edit files in place to apply the skill. Don't commit, push or open pull requests. \
+             Finish with a short summary of what you changed."
+        }
+    };
+    format!("{setting} {task}")
+}
+
+/// Reads one `stream-json` line. Lines that aren't JSON or carry nothing the
+/// UI shows yield no updates.
+pub fn interpret_line(line: &str, worktree: &str) -> Vec<StreamUpdate> {
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        return Vec::new();
+    };
+    let text_field = |key: &str| event.get(key).and_then(Value::as_str);
+    match (text_field("type"), text_field("subtype")) {
+        (Some("system"), Some("init")) => text_field("session_id")
+            .map(|id| vec![StreamUpdate::Session(id.to_string())])
+            .unwrap_or_default(),
+        (Some("assistant"), _) => event
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .map(|blocks| blocks.iter().filter_map(|block| describe_block(block, worktree)).collect())
+            .unwrap_or_default(),
+        (Some("result"), subtype) => {
+            let subtype = subtype.unwrap_or("unknown").to_string();
+            let is_error = event.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            vec![StreamUpdate::Finished(ResultMessage {
+                succeeded: subtype == "success" && !is_error,
+                subtype,
+                text: text_field("result").unwrap_or_default().to_string(),
+                cost_usd: event.get("total_cost_usd").and_then(Value::as_f64),
+                structured_output: event.get("structured_output").filter(|value| !value.is_null()).cloned(),
+            })]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn describe_block(block: &Value, worktree: &str) -> Option<StreamUpdate> {
+    match block.get("type")?.as_str()? {
+        "tool_use" => {
+            let name = block.get("name")?.as_str()?;
+            let input = block.get("input").unwrap_or(&Value::Null);
+            Some(StreamUpdate::Activity(describe_tool_use(name, input, worktree)))
+        }
+        "text" => {
+            let first_line = block.get("text")?.as_str()?.lines().find(|line| !line.trim().is_empty())?;
+            Some(StreamUpdate::Activity(truncate(first_line.trim(), ACTIVITY_LENGTH)))
+        }
+        _ => None,
+    }
+}
+
+/// A short, readable line for a tool call, with worktree paths made relative.
+pub fn describe_tool_use(name: &str, input: &Value, worktree: &str) -> String {
+    let field = |key: &str| {
+        input.get(key).and_then(Value::as_str).map(|value| {
+            let relative = value.strip_prefix(worktree).unwrap_or(value);
+            relative.trim_start_matches('/').to_string()
+        })
+    };
+    let (verb, detail) = match name {
+        "Read" => ("Read", field("file_path")),
+        "Edit" | "MultiEdit" => ("Edit", field("file_path")),
+        "Write" => ("Write", field("file_path")),
+        "Grep" => ("Search for", field("pattern")),
+        "Glob" => ("Find files", field("pattern")),
+        "Bash" => ("Run", field("command")),
+        "Skill" => ("Use skill", field("skill")),
+        "StructuredOutput" => ("Report findings", None),
+        other => (other, None),
+    };
+    let line = match detail {
+        Some(detail) if !detail.is_empty() => format!("{verb} {detail}"),
+        _ => verb.to_string(),
+    };
+    truncate(&line, ACTIVITY_LENGTH)
+}
+
+/// Decides how a step ended from its final `result` event.
+pub fn finish_step(
+    step: &RunStepRequest,
+    context: &StepContext,
+    result: Option<ResultMessage>,
+    cancelled: bool,
+    stderr: &str,
+) -> StepResult {
+    let cost_usd = result.as_ref().and_then(|result| result.cost_usd);
+    if cancelled {
+        return StepResult { outcome: StepOutcome::Cancelled, summary: "Cancelled.".into(), findings: Vec::new(), cost_usd };
+    }
+    let Some(result) = result else {
+        let detail = last_line(stderr).map(|line| format!(": {line}")).unwrap_or_default();
+        return StepResult::failed(format!("Claude Code exited without a result{detail}"), None);
+    };
+    if !result.succeeded {
+        return StepResult::failed(failure_summary(&result), cost_usd);
+    }
+    match step.kind {
+        SkillKind::Transform => StepResult {
+            outcome: StepOutcome::Succeeded,
+            summary: truncate(result.text.trim(), SUMMARY_LENGTH),
+            findings: Vec::new(),
+            cost_usd,
+        },
+        SkillKind::Review => {
+            let Some(output) = result.structured_output.as_ref() else {
+                return StepResult::failed("The skill finished without reporting findings.", cost_usd);
+            };
+            match from_structured_output(output, context.run_id, &step.node_id, &step.skill_name) {
+                Ok(findings) => StepResult {
+                    outcome: StepOutcome::Succeeded,
+                    summary: format!("Reported {} finding{}.", findings.len(), if findings.len() == 1 { "" } else { "s" }),
+                    findings,
+                    cost_usd,
+                },
+                Err(message) => StepResult::failed(message, cost_usd),
+            }
+        }
+    }
+}
+
+fn failure_summary(result: &ResultMessage) -> String {
+    match result.subtype.as_str() {
+        "error_max_budget_usd" => format!("Stopped at the step's ${STEP_BUDGET_USD} budget."),
+        "error_max_turns" => "Stopped after reaching the turn limit.".into(),
+        subtype if result.text.trim().is_empty() => format!("Claude Code reported {subtype}."),
+        _ => truncate(result.text.trim(), SUMMARY_LENGTH),
+    }
+}
+
+pub async fn run_step(
+    tools: &Tools,
+    worktree: &Path,
+    command: &str,
+    step: &RunStepRequest,
+    context: &StepContext<'_>,
+    cancel: &mut watch::Receiver<bool>,
+    report: &(dyn Fn(StepProgress) + Sync),
+) -> StepResult {
+    let skill_arguments = step_arguments(command, step.kind, context);
+    let skill_turn = match run_turn(tools, worktree, skill_arguments, cancel, report).await {
+        Ok(turn) => turn,
+        Err(message) => return StepResult::failed(message, None),
+    };
+
+    // Review skills with their own report format (such as `/code-review`)
+    // answer in prose and skip the structured output. Asking again in the
+    // same session turns those findings into the schema without redoing the review.
+    let reported_in_prose = step.kind == SkillKind::Review
+        && !skill_turn.cancelled
+        && skill_turn.result.as_ref().is_some_and(|result| result.succeeded && result.structured_output.is_none());
+    let turn = match (&skill_turn.session_id, reported_in_prose) {
+        (Some(session_id), true) => {
+            report(StepProgress::Activity("Ask for the findings in Skillflow's format".into()));
+            match run_turn(tools, worktree, report_arguments(session_id, context), cancel, report).await {
+                Ok(report_turn) => Turn { result: add_costs(&skill_turn.result, report_turn.result), ..report_turn },
+                Err(message) => return StepResult::failed(message, skill_turn.cost_usd()),
+            }
+        }
+        _ => skill_turn,
+    };
+    finish_step(step, context, turn.result, turn.cancelled, &turn.stderr)
+}
+
+/// One `claude -p` process: a single turn of a step's session.
+struct Turn {
+    result: Option<ResultMessage>,
+    session_id: Option<String>,
+    cancelled: bool,
+    stderr: String,
+}
+
+impl Turn {
+    fn cost_usd(&self) -> Option<f64> {
+        self.result.as_ref().and_then(|result| result.cost_usd)
+    }
+}
+
+/// The later turn's result, charged with what the earlier turn cost too.
+fn add_costs(earlier: &Option<ResultMessage>, later: Option<ResultMessage>) -> Option<ResultMessage> {
+    let earlier_cost = earlier.as_ref().and_then(|result| result.cost_usd);
+    later.map(|result| ResultMessage {
+        cost_usd: match (earlier_cost, result.cost_usd) {
+            (Some(earlier), Some(later)) => Some(earlier + later),
+            (earlier, later) => earlier.or(later),
+        },
+        ..result
+    })
+}
+
+async fn run_turn(
+    tools: &Tools,
+    worktree: &Path,
+    arguments: Vec<String>,
+    cancel: &mut watch::Receiver<bool>,
+    report: &(dyn Fn(StepProgress) + Sync),
+) -> Result<Turn, String> {
+    let mut child = base_command(tools, worktree)
+        .args(arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start Claude Code: {error}"))?;
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr_tail = tokio::spawn(read_tail(child.stderr.take().expect("stderr is piped")));
+
+    // Claude Code reports resolved paths (`/private/var/...` for `/var/...`).
+    let root = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf()).to_string_lossy().into_owned();
+    let mut lines = BufReader::new(stdout).lines();
+    let mut turn = Turn { result: None, session_id: None, cancelled: false, stderr: String::new() };
+    let mut watching_cancel = true;
+    let mut kill_at: Option<Instant> = None;
+
+    if *cancel.borrow() {
+        turn.cancelled = true;
+        watching_cancel = false;
+        let _ = child.start_kill();
+    }
+
+    loop {
+        tokio::select! {
+            line = lines.next_line() => match line {
+                Ok(Some(line)) => {
+                    for update in interpret_line(&line, &root) {
+                        match update {
+                            // `init` repeats whenever background work resumes the session.
+                            StreamUpdate::Session(id) if turn.session_id.as_deref() != Some(id.as_str()) => {
+                                turn.session_id = Some(id.clone());
+                                report(StepProgress::Session(id));
+                            }
+                            StreamUpdate::Session(_) => {}
+                            StreamUpdate::Activity(text) => report(StepProgress::Activity(text)),
+                            StreamUpdate::Finished(message) => turn.result = Some(message),
+                        }
+                    }
+                }
+                _ => break,
+            },
+            changed = cancel.changed(), if watching_cancel => match changed {
+                Ok(()) if *cancel.borrow() => {
+                    turn.cancelled = true;
+                    watching_cancel = false;
+                    interrupt(&mut child);
+                    kill_at = Some(Instant::now() + INTERRUPT_GRACE);
+                }
+                Ok(()) => {}
+                Err(_) => watching_cancel = false,
+            },
+            _ = sleep_until(kill_at.unwrap_or_else(Instant::now)), if kill_at.is_some() => {
+                let _ = child.start_kill();
+                kill_at = None;
+            }
+        }
+    }
+
+    let _ = child.wait().await;
+    turn.stderr = stderr_tail.await.unwrap_or_default();
+    Ok(turn)
+}
+
+fn base_command(tools: &Tools, directory: &Path) -> Command {
+    let mut command = Command::new(&tools.claude);
+    command
+        .current_dir(directory)
+        .env("PATH", &tools.path)
+        // Set when Skillflow itself is started from a Claude Code session;
+        // a nested `claude` would otherwise treat itself as a child of it.
+        .env_remove("CLAUDECODE")
+        .env_remove("CLAUDE_CODE_ENTRYPOINT")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
+
+/// SIGINT ends the current turn cleanly; SIGTERM would leave it unfinished.
+#[cfg(unix)]
+fn interrupt(child: &mut Child) {
+    match child.id().and_then(|pid| i32::try_from(pid).ok()) {
+        // SAFETY: `kill` only sends a signal to a process id we spawned.
+        Some(pid) => unsafe {
+            libc::kill(pid, libc::SIGINT);
+        },
+        None => {
+            let _ = child.start_kill();
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn interrupt(child: &mut Child) {
+    let _ = child.start_kill();
+}
+
+async fn read_tail(mut stream: impl AsyncRead + Unpin) -> String {
+    let mut buffer = Vec::new();
+    let _ = stream.read_to_end(&mut buffer).await;
+    let text = String::from_utf8_lossy(&buffer);
+    let start = text.len().saturating_sub(STDERR_TAIL_LENGTH);
+    let start = (start..=text.len()).find(|index| text.is_char_boundary(*index)).unwrap_or(text.len());
+    text[start..].to_string()
+}
+
+fn last_line(text: &str) -> Option<&str> {
+    text.lines().rev().map(str::trim).find(|line| !line.is_empty())
+}
+
+fn truncate(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut shortened: String = text.chars().take(limit - 1).collect();
+    shortened.push('…');
+    shortened
+}
+
+#[cfg(test)]
+mod tests;
