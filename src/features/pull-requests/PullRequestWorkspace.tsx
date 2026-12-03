@@ -8,11 +8,11 @@ import { FindingsReview } from "../workflow-runs/FindingsReview";
 import { totalCostUsd } from "../workflow-runs/runsReducer";
 import { formatCost } from "../workflow-runs/StepDetails";
 import type { RunStep, WorkflowRun } from "../workflow-runs/types";
-import { useWorkflowRun } from "../workflow-runs/WorkflowRunsProvider";
+import { useWorkflowRun } from "../workflow-runs/hooks/useWorkflowRun";
 import { nodeCount } from "../workflows/graph";
 import { SkillAssignment } from "../workflows/SkillAssignment";
 import { WorkflowEditor } from "../workflows/WorkflowEditor";
-import { useWorkflow } from "../workflows/WorkflowsProvider";
+import { useWorkflow } from "../workflows/hooks/useWorkflow";
 import { pullRequestKey } from "./identity";
 
 type Tab = "skills" | "workflow" | "findings";

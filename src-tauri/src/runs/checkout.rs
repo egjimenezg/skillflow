@@ -8,32 +8,23 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
 use tokio::process::Command;
 
 use crate::environment::Tools;
 use crate::github::with_detail;
 
-/// How `git fetch` authenticates to github.com.
-pub enum FetchAuth {
-    /// A personal access token, sent as an HTTP header.
-    Token(String),
-    /// A credential helper command, here the GitHub CLI's (`gh auth git-credential`).
-    CredentialHelper(String),
-}
-
 /// The git configuration a fetch runs with, as `GIT_CONFIG_*` pairs.
 ///
-/// An empty `credential.helper` first clears any configured helper, so git
-/// never falls back to the macOS keychain or to a different stored login.
-pub fn fetch_config(auth: &FetchAuth) -> Vec<(&'static str, String)> {
-    let mut config = vec![("credential.helper", String::new())];
-    match auth {
-        FetchAuth::Token(token) => config.push(("http.https://github.com/.extraheader", authorization_header(token))),
-        FetchAuth::CredentialHelper(helper) => config.push(("credential.https://github.com.helper", helper.clone())),
-    }
-    config
+/// Code is always fetched with the GitHub CLI's login (`credential_helper` is
+/// `gh auth git-credential`), whichever way the account was connected: a
+/// pasted token only lists repositories and pull requests. An empty
+/// `credential.helper` first clears any configured helper, so git never falls
+/// back to the macOS keychain or to a different stored login.
+pub fn fetch_config(credential_helper: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("credential.helper", String::new()),
+        ("credential.https://github.com.helper", credential_helper.to_string()),
+    ]
 }
 
 pub struct Checkout {
@@ -75,13 +66,13 @@ fn pull_ref(pull_number: u64) -> String {
 pub async fn prepare(
     tools: &Tools,
     data_dir: &Path,
-    auth: &FetchAuth,
+    credential_helper: &str,
     repository: &str,
     pull_number: u64,
     base_ref: &str,
 ) -> Result<Checkout, String> {
     let paths = layout(data_dir, repository, pull_number);
-    let git = Git { tools, auth };
+    let git = Git { tools, credential_helper };
 
     if !paths.repository.join("HEAD").exists() {
         create_parent(&paths.repository)?;
@@ -146,15 +137,9 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// The value of the `Authorization` header git sends to github.com.
-pub fn authorization_header(token: &str) -> String {
-    let credentials = BASE64.encode(format!("x-access-token:{}", token.trim()));
-    format!("AUTHORIZATION: basic {credentials}")
-}
-
 struct Git<'a> {
     tools: &'a Tools,
-    auth: &'a FetchAuth,
+    credential_helper: &'a str,
 }
 
 impl Git<'_> {
@@ -187,12 +172,12 @@ impl Git<'_> {
         }
     }
 
-    /// Fetches as the account. Its credentials travel in environment variables,
-    /// never in the command line (visible to `ps`) or in a config file on
+    /// Fetches with the GitHub CLI's login. The helper is set through
+    /// environment variables, never the command line or a config file on
     /// disk, and only for requests to github.com.
     async fn fetch(&self, directory: &Path, repository: &str, refspecs: &[&str]) -> Result<(), String> {
         let mut command = self.command(Some(directory));
-        let config = fetch_config(self.auth);
+        let config = fetch_config(self.credential_helper);
         command.env("GIT_CONFIG_COUNT", config.len().to_string());
         for (index, (key, value)) in config.into_iter().enumerate() {
             command.env(format!("GIT_CONFIG_KEY_{index}"), key).env(format!("GIT_CONFIG_VALUE_{index}"), value);
@@ -223,7 +208,7 @@ pub fn fetch_error(repository: &str, stderr: &str) -> String {
         .any(|signal| stderr.contains(signal));
     let summary = if refused {
         format!(
-            "GitHub refused to let this account fetch {repository}. A token needs Contents: Read access to it; a GitHub CLI login needs the repo scope."
+            "GitHub refused to let the GitHub CLI's login fetch {repository}. It needs the repo scope and access to this repository (run `gh auth status` to see which account and scopes it has)."
         )
     } else if stderr.contains("couldn't find remote ref") {
         "GitHub no longer has this pull request's branch or its base branch.".to_string()

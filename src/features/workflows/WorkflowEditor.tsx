@@ -19,15 +19,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { StepDetails } from "../workflow-runs/StepDetails";
 import type { RunStep, StepStatus } from "../workflow-runs/types";
-import { useSharedSkillInventory } from "../skills/SkillInventoryProvider";
+import { useSharedSkillInventory } from "../skills/hooks/useSharedSkillInventory";
 import { checkConnection, executionStages, predecessorsOf, successorsOf, type ConnectionCheck } from "./graph";
 import { toFlowEdges, toFlowNodes, type FlowContext, type SkillFlowNode } from "./flowAdapter";
 import { SkillKindToggle } from "./SkillKindToggle";
 import { SkillNode } from "./SkillNode";
 import { SkillPicker } from "./SkillPicker";
 import type { Workflow } from "./types";
-import { useMissingSkillNodes } from "./useMissingSkillNodes";
-import type { WorkflowActions } from "./WorkflowsProvider";
+import { useMissingSkillNodes } from "./hooks/useMissingSkillNodes";
+import type { WorkflowActions } from "./hooks/useWorkflow";
 
 const nodeTypes = { skill: SkillNode };
 const NOTICE_DURATION_MS = 3500;
@@ -73,7 +73,7 @@ function NodeInspector({ workflow, nodeId, actions, lastRunStep }: {
     <div className="inspector">
       <p className="section-kicker">SELECTED SKILL</p>
       <h3>{node.skillName}</h3>
-      <p className="inspector-description">{skill?.description || (skill ? "No description" : "This skill is no longer in ~/.claude/skills.")}</p>
+      <p className="inspector-description">{skill?.description || (skill ? "No description" : "This skill is no longer installed.")}</p>
       <p className="inspector-label">Produces</p>
       <SkillKindToggle kind={node.kind} onChange={(kind) => actions.setNodeKind(nodeId, kind)} />
       <p className="inspector-label">Runs after</p>

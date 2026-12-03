@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import type { Skill } from "../../lib/tauri/types";
 import { filterSkills } from "./filters";
-import { useSharedSkillInventory } from "./SkillInventoryProvider";
+import { useSharedSkillInventory } from "./hooks/useSharedSkillInventory";
 
 /** Shortens a long absolute path for display, keeping the meaningful tail. */
 export function shortPath(path: string, home = "") {
@@ -17,7 +17,8 @@ function SkillRow({ skill }: { skill: Skill }) {
       <div className="skill-info">
         <div className="skill-title-line">
           <strong>{skill.name}</strong>
-          {skill.user_invocable && <span className="invocable-badge">/{skill.name}</span>}
+          {skill.plugin && <span className="plugin-badge" title={`From the ${skill.plugin} plugin`}>{skill.plugin}</span>}
+          {skill.user_invocable && <span className="invocable-badge">/{skill.command}</span>}
         </div>
         <p>{skill.description || "No description"}</p>
         <code className="skill-path">{shortPath(skill.source)}</code>
@@ -32,7 +33,7 @@ function SkillRow({ skill }: { skill: Skill }) {
 }
 
 export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
-  const { root, skills, scanning, error, hasScanned, rescan } = useSharedSkillInventory();
+  const { root, plugins, skills, problems, scanning, error, hasScanned, rescan } = useSharedSkillInventory();
   const [query, setQuery] = useState("");
   const visibleSkills = useMemo(() => filterSkills(skills, query), [query, skills]);
 
@@ -44,7 +45,7 @@ export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
           <h2 id="skills-title">Skill inventory</h2>
           <p>
             {root
-              ? <>Reading <code className="skill-path">{shortPath(root)}</code></>
+              ? <>Reading <code className="skill-path">{shortPath(root)}</code>{plugins.length > 0 && <> and the {plugins.join(", ")} plugin{plugins.length === 1 ? "" : "s"}</>}</>
               : "Reading your installed skills."}
           </p>
         </div>
@@ -56,6 +57,7 @@ export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
       </div>
 
       {error && <div className="error-message" role="alert">{error}</div>}
+      {problems.map((problem) => <div className="error-message" key={problem} role="alert">{problem}</div>)}
 
       {hasScanned && skills.length > 0 && (
         <div className="repository-toolbar">
@@ -84,7 +86,7 @@ export function SkillInventory({ searchIcon }: { searchIcon: ReactNode }) {
               <p>
                 {skills.length
                   ? "Try a different search term."
-                  : "No SKILL.md files were found in your ~/.claude/skills folder."}
+                  : "No SKILL.md files were found in your ~/.claude/skills folder or your enabled plugins."}
               </p>
             </div>
           )}

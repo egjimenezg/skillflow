@@ -6,6 +6,7 @@ export function filterSkills(skills: Skill[], query: string) {
   return skills.filter(
     (skill) =>
       skill.name.toLowerCase().includes(normalized)
-      || skill.description.toLowerCase().includes(normalized),
+      || skill.description.toLowerCase().includes(normalized)
+      || Boolean(skill.plugin?.toLowerCase().includes(normalized)),
   );
 }

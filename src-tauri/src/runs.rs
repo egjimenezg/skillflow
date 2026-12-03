@@ -18,9 +18,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
-use crate::github::GitHubAccess;
 use crate::{environment, github_cli, valid_repository, Accounts};
-use checkout::FetchAuth;
 use claude::{StepContext, StepProgress, StepResult};
 use findings::Finding;
 
@@ -127,7 +125,9 @@ pub async fn start_workflow_run(
     on_event: Channel<RunEvent>,
 ) -> Result<(), String> {
     validate(&request)?;
-    let access = accounts.access(request.account_id)?;
+    // The pull request must belong to a connected account, but its code is
+    // fetched with the GitHub CLI's login, never with the account's token.
+    accounts.access(request.account_id)?;
     let data_dir = app
         .path()
         .app_data_dir()
@@ -136,7 +136,7 @@ pub async fn start_workflow_run(
     let cancel = runs.register(&request.run_id, &pull_request)?;
 
     tauri::async_runtime::spawn(async move {
-        let outcome = run_workflow(&request, &access, &data_dir, cancel, &on_event).await;
+        let outcome = run_workflow(&request, &data_dir, cancel, &on_event).await;
         app.state::<ActiveRuns>().finish(&request.run_id);
         let _ = on_event.send(RunEvent::RunFinished { error: outcome.err() });
     });
@@ -151,7 +151,6 @@ pub fn cancel_workflow_run(run_id: String, runs: State<'_, ActiveRuns>) {
 
 async fn run_workflow(
     request: &RunRequest,
-    access: &GitHubAccess,
     data_dir: &Path,
     mut cancel: watch::Receiver<bool>,
     events: &Channel<RunEvent>,
@@ -165,14 +164,11 @@ async fn run_workflow(
     let tools = &environment::tools().await?;
 
     status("Fetching the pull request…");
-    let auth = match access {
-        GitHubAccess::Token(token) => FetchAuth::Token(token.clone()),
-        GitHubAccess::GitHubCli => FetchAuth::CredentialHelper(github_cli::git_credential_helper().await?),
-    };
+    let credential_helper = github_cli::git_credential_helper().await?;
     let checkout = checkout::prepare(
         tools,
         data_dir,
-        &auth,
+        &credential_helper,
         &request.repository,
         request.pull_number,
         &request.base_ref,

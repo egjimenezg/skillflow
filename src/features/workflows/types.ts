@@ -27,7 +27,10 @@ export type WorkflowNode = {
   id: string;
   /** `Skill.id` — the absolute path to the skill's SKILL.md. */
   skillId: string;
-  /** Kept so the node stays readable if the skill disappears from disk. */
+  /**
+   * The skill's `command` (`<plugin>:<name>` for a plugin's skill): what the
+   * step runs, and kept so the node stays readable if the skill disappears.
+   */
   skillName: string;
   kind: SkillKind;
   position: CanvasPosition;

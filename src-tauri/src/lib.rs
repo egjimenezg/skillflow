@@ -100,7 +100,7 @@ async fn connect(access: GitHubAccess, accounts: &Accounts) -> Result<Value, Str
     Ok(json!({ "account": account, "repositories": repositories, "connectedWith": connected_with }))
 }
 
-/// Lists the skills in the user's `~/.claude/skills`.
+/// Lists the skills in the user's `~/.claude/skills` and in their enabled plugins.
 ///
 /// The directory is resolved here rather than accepted from the webview, so
 /// the frontend cannot point this command at arbitrary paths on disk.
@@ -110,7 +110,7 @@ async fn read_skill_inventory(app: AppHandle) -> Result<Inventory, String> {
         .path()
         .home_dir()
         .map_err(|error| format!("Could not find your home directory: {error}"))?;
-    skills::read_inventory(&skills::user_skills_directory(&home))
+    skills::read_inventory(&skills::user_skills_directory(&home), &home.join(".claude"))
 }
 
 /// Forgets a connected account and, for a token account, its token.

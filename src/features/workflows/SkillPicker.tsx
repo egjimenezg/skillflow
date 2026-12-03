@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { SearchIcon } from "../../components/icons";
 import type { Skill } from "../../lib/tauri/types";
 import { filterSkills } from "../skills/filters";
-import { useSharedSkillInventory } from "../skills/SkillInventoryProvider";
+import { useSharedSkillInventory } from "../skills/hooks/useSharedSkillInventory";
 import { inferSkillKind, skillKindLabels } from "./skillKind";
 import type { Workflow } from "./types";
 
@@ -32,9 +32,9 @@ export function SkillPicker({ workflow, onPick, autoFocus = false }: {
       </div>
       {error && <div className="error-message" role="alert">{error}</div>}
       <div className="skill-picker-list">
-        {scanning && !hasScanned && <p className="picker-note"><span className="spinner dark" />Reading ~/.claude/skills…</p>}
+        {scanning && !hasScanned && <p className="picker-note"><span className="spinner dark" />Reading your skills…</p>}
         {hasScanned && !visibleSkills.length && (
-          <p className="picker-note">{skills.length ? "No matching skills." : "No skills found in ~/.claude/skills."}</p>
+          <p className="picker-note">{skills.length ? "No matching skills." : "No skills found in ~/.claude/skills or your enabled plugins."}</p>
         )}
         {visibleSkills.map((skill) => {
           const timesAssigned = counts.get(skill.id) ?? 0;
@@ -42,10 +42,14 @@ export function SkillPicker({ workflow, onPick, autoFocus = false }: {
           return (
             <div className="picker-row" key={skill.id}>
               <div className="picker-info">
-                <div className="picker-title"><strong>{skill.name}</strong><span className={`kind-badge ${kind}`}>{skillKindLabels[kind]}</span></div>
+                <div className="picker-title">
+                  <strong>{skill.name}</strong>
+                  {skill.plugin && <span className="plugin-badge" title={`From the ${skill.plugin} plugin`}>{skill.plugin}</span>}
+                  <span className={`kind-badge ${kind}`}>{skillKindLabels[kind]}</span>
+                </div>
                 <p title={skill.description}>{skill.description || "No description"}</p>
               </div>
-              <button aria-label={`Add ${skill.name} to the workflow`} className="add-skill-button" onClick={() => onPick(skill)} type="button">
+              <button aria-label={`Add ${skill.command} to the workflow`} className="add-skill-button" onClick={() => onPick(skill)} type="button">
                 {timesAssigned ? `Add again · ${timesAssigned}` : "Add"}
               </button>
             </div>

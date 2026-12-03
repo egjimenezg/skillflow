@@ -19,7 +19,7 @@ import { PullRequestWorkspace } from "./features/pull-requests/PullRequestWorksp
 import { filterRepositories } from "./features/repositories/filters";
 import { SkillInventory } from "./features/skills/SkillInventory";
 import { emptyWorkflow, nodeCount } from "./features/workflows/graph";
-import { useWorkflows } from "./features/workflows/WorkflowsProvider";
+import { useWorkflows } from "./features/workflows/hooks/useWorkflows";
 import { relativeDate } from "./lib/date";
 import {
   commandErrorMessage,
@@ -239,7 +239,7 @@ function App() {
           <section className="connection-card" aria-labelledby="connect-title">
             <div className="connection-copy">
               <div className="github-mark" aria-hidden="true">GH</div>
-              <div><h2 id="connect-title">Connect a GitHub account</h2><p>Use a fine-grained token with read access to Metadata, Pull requests and Contents (Contents lets workflows check pull requests out), and Skillflow&rsquo;s native layer holds it, never this window, until the app closes. Or let the GitHub CLI make the calls with its own login, and Skillflow never holds a token at all.</p></div>
+              <div><h2 id="connect-title">Connect a GitHub account</h2><p>Use a fine-grained token with read access to Metadata and Pull requests, and Skillflow&rsquo;s native layer holds it, never this window, until the app closes. Or let the GitHub CLI make the calls with its own login, and Skillflow never holds a token at all. Either way, workflows check pull requests out with the GitHub CLI&rsquo;s login.</p></div>
               {accounts.length > 0 && <button className="close-button" aria-label="Close account connection" onClick={() => setShowConnect(false)} type="button">×</button>}
             </div>
             <form className="token-form" onSubmit={connectWithToken}>

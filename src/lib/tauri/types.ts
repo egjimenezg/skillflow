@@ -49,7 +49,7 @@ export type PullRequest = {
   base: { ref: string };
 };
 
-/** A skill discovered by scanning `~/.claude/skills` for `SKILL.md` files. */
+/** A skill from `~/.claude/skills` or from one of the user's enabled plugins. */
 export type Skill = {
   /** Absolute path to the SKILL.md; unique within an inventory. */
   id: string;
@@ -59,13 +59,21 @@ export type Skill = {
   source: string;
   user_invocable: boolean;
   allowed_tools: string[];
+  /** The plugin that provides the skill; `null` for one in `~/.claude/skills`. */
+  plugin: string | null;
+  /** What a workflow step runs: `/<command>`. Plugin skills are `<plugin>:<name>`. */
+  command: string;
 };
 
-/** The user's skills and the directory they were read from. */
+/** The user's skills, their own and their enabled plugins'. */
 export type SkillInventory = {
   /** Absolute path to the user's `~/.claude/skills`. */
   root: string;
+  /** Enabled plugins that provide skills. */
+  plugins: string[];
   skills: Skill[];
+  /** Plugin files that couldn't be read; the rest of the inventory is still listed. */
+  problems: string[];
 };
 
 /** Mirrors `findings::Finding` in `src-tauri/src/runs/findings.rs`. */
