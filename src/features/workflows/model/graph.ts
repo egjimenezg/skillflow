@@ -1,4 +1,4 @@
-import type { CanvasPosition, SkillKind, Workflow, WorkflowEdge, WorkflowNode } from "./types";
+import type { CanvasPosition, SkillKind, Workflow, WorkflowEdge, WorkflowNode } from "../types";
 
 /** Horizontal distance between execution stages on the canvas. */
 export const STAGE_SPACING = 280;

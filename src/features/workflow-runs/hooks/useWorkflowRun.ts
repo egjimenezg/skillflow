@@ -1,7 +1,7 @@
 import { useContext, useMemo } from "react";
 
 import { cancelWorkflowRun } from "../../../lib/tauri/workflowRuns";
-import type { PullRequestKey, Workflow } from "../../workflows/model/types";
+import type { PullRequestKey, Workflow } from "../../workflows/types";
 import type { PublishedReview, PullRequest, PushedCommit } from "../../../lib/tauri/types";
 import { isApplying, isRunInProgress } from "../runsReducer";
 import type { FindingDecision, FindingPlan, WorkflowRun } from "../types";

@@ -10,7 +10,7 @@ import {
   setNodeKind,
   type SequenceDirection,
 } from "./graph";
-import type { CanvasPosition, PullRequestKey, SkillKind, Workflow, WorkflowNode } from "./types";
+import type { CanvasPosition, PullRequestKey, SkillKind, Workflow, WorkflowNode } from "../types";
 
 /** Every pull request's workflow; a missing key means an empty workflow. */
 export type WorkflowsState = Partial<Record<PullRequestKey, Workflow>>;

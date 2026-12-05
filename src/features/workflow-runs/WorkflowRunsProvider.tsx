@@ -5,7 +5,7 @@ import type { ApplicationEvent, PullRequest, RunEvent } from "../../lib/tauri/ty
 import { startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
 import { pullRequestKey } from "../pull-requests/identity";
 import { executionOrder } from "../workflows/model/graph";
-import type { PullRequestKey, Workflow } from "../workflows/model/types";
+import type { PullRequestKey, Workflow } from "../workflows/types";
 import { checkoutSha, plannedFindings, workflowRunsReducer, type WorkflowRunsAction, type WorkflowRunsState } from "./runsReducer";
 import type { FindingApplication, WorkflowRun } from "./types";
 

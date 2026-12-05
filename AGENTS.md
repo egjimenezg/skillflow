@@ -33,13 +33,13 @@ Frontend tests are Vitest files next to the module they test (`graph.ts` → `gr
 ## Frontend conventions
 
 ### Feature folders
-Code is grouped by feature under `src/features/<feature>/`. Inside a feature, files sit in segments by kind:
-- `model/`: pure TypeScript with no React imports: types, reducers, domain logic, and their tests. A reducer lives in the `model/` of the feature that owns its state.
-- `components/`: React components, plus adapters that only serve rendering (`flowAdapter.ts`).
-- `hooks/`: one custom hook per file, named after the hook (`hooks/useWorkflow.ts`).
-- The provider stays at the feature root (`WorkflowsProvider.tsx`); it is the feature's entry point.
+Code is grouped by feature under `src/features/<feature>/`. The folder tree shows the hierarchy: a feature's root holds what it offers, and its subfolders hold what that is built from.
+- **At the feature root:** its React components, its provider (`WorkflowsProvider.tsx`, the feature's entry point), adapters that only serve rendering (`flowAdapter.ts`), and its `types.ts`. Components never go in a `components/` folder inside a feature.
+- **`hooks/`:** one custom hook per file, named after the hook (`hooks/useWorkflow.ts`).
+- **`model/`:** pure TypeScript with no React imports: reducers, domain logic and their tests (`model/graph.ts`, `model/workflowsReducer.ts`). A feature with only one or two such files keeps them at its root (`workflow-runs/runsReducer.ts`); add `model/` once there are several.
+- **Types:** one `types.ts` per feature, at its root. Split it into a `types/` folder only if it grows large.
 
-A small feature keeps its components and model files side by side at its root, with only `hooks/` as a folder. Split it into `model/` and `components/` once it holds several of each (`workflows/` is split; `skills/` is flat). Features import each other's segments directly (workflows uses `skills/hooks/useSharedSkillInventory`). Code that belongs to no feature, such as a generic UI helper, goes in `src/components/` or `src/hooks/`.
+Features import each other directly (workflows uses `skills/hooks/useSharedSkillInventory`). Code that belongs to no feature, such as a generic UI helper, goes in `src/components/` or `src/hooks/`.
 
 Hooks that read a provider's state follow the same rule. The provider file exports its context (`WorkflowsContext`), and the hook files import it. The provider never imports those hooks, so there is no import cycle. Components read a context only through its hooks, never with `useContext` directly.
 
@@ -66,7 +66,7 @@ Commands return errors as plain strings, and the webview shows them unchanged (a
 Plugin skills (`skills/plugins.rs`) follow the rules Claude Code loads them by for a step, which reads only user settings: a plugin enabled in `~/.claude/settings.json` with a user-scope install in `~/.claude/plugins/installed_plugins.json`, and only the folders directly under its `skills/` plus those its manifest lists (a plugin's unlisted `in-progress/` skills don't load). Each one runs as `/<plugin>:<name>`, which is its `command` and what a workflow node stores as `skillName`. Unreadable plugin files are reported in the inventory's `problems`, and the user's own skills are still listed.
 
 ### Pull request workflows
-- **The workflow graph is the model; order is derived.** `src/features/workflows/model/types.ts` stores a pull request's workflow as nodes (skills) and edges (`from → to`: `to` runs after `from`). `executionStages` in `graph.ts` derives the order with a topological sort. Stages run one after another today; a stage with several nodes is where parallel execution would go. Don't add a stored order field.
+- **The workflow graph is the model; order is derived.** `src/features/workflows/types.ts` stores a pull request's workflow as nodes (skills) and edges (`from → to`: `to` runs after `from`). `executionStages` in `model/graph.ts` derives the order with a topological sort. Stages run one after another today; a stage with several nodes is where parallel execution would go. Don't add a stored order field.
 - **All graph edits go through the pure functions in `graph.ts`**, wrapped by `workflowsReducer`. `connect` refuses self-loops, duplicate edges and cycles, so no caller can introduce a cycle. `removeNode` reconnects a node's predecessors to its successors.
 - **React Flow only renders the graph.** `flowAdapter.ts` turns a `Workflow` into React Flow nodes and edges. `WorkflowEditor` turns React Flow events back into workflow actions. Selection and measured sizes stay in React Flow's local state. In React Flow 13 a bare number for `padding` is pixels, not a fraction.
 - **Runs are separate from definitions.** `src/features/workflow-runs/` keeps each pull request's latest run with a snapshot of its steps, its findings, and the user's review of each finding. An accepted finding has a `plan`: `fix` (Claude Code addresses it in the next update), `comment` (published for the author) or `later`.

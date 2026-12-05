@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { PullRequestKey } from "../workflows/model/types";
+import type { PullRequestKey } from "../workflows/types";
 import {
   ACTIVITY_LIMIT, checkoutSha, plannedFindings, totalCostUsd, workflowRunsReducer, type WorkflowRunsState,
 } from "./runsReducer";

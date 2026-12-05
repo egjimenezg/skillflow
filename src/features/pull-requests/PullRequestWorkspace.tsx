@@ -10,8 +10,8 @@ import { formatCost } from "../workflow-runs/StepDetails";
 import type { RunStep, WorkflowRun } from "../workflow-runs/types";
 import { useWorkflowRun } from "../workflow-runs/hooks/useWorkflowRun";
 import { nodeCount } from "../workflows/model/graph";
-import { SkillAssignment } from "../workflows/components/SkillAssignment";
-import { WorkflowEditor } from "../workflows/components/WorkflowEditor";
+import { SkillAssignment } from "../workflows/SkillAssignment";
+import { WorkflowEditor } from "../workflows/WorkflowEditor";
 import { useWorkflow } from "../workflows/hooks/useWorkflow";
 import { pullRequestKey } from "./identity";
 
