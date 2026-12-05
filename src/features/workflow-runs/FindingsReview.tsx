@@ -1,0 +1,291 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useMemo, useState } from "react";
+
+import type { PublishedReview, PullRequest, PushedCommit } from "../../lib/tauri/types";
+import { ApplicationDetails } from "./ApplicationDetails";
+import { DiffView } from "./DiffView";
+import { PublishReviewDialog } from "./PublishReviewDialog";
+import { checkoutSha, pendingReview, plannedFindings } from "./runsReducer";
+import type {
+  Finding, FindingDecision, FindingPlan, FindingResult, FindingReview, FindingSeverity, WorkflowRun,
+} from "./types";
+
+type DecisionFilter = "all" | "pending" | "fix" | "comment" | "later" | "rejected";
+
+const decisionFilters: { value: DecisionFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "pending", label: "To review" },
+  { value: "fix", label: "To fix" },
+  { value: "comment", label: "To comment" },
+  { value: "later", label: "Later" },
+  { value: "rejected", label: "Rejected" },
+];
+
+const planOptions: { value: FindingPlan; label: string; hint: string }[] = [
+  { value: "fix", label: "Fix with Claude", hint: "Claude Code edits the checkout to address it." },
+  { value: "comment", label: "Comment for author", hint: "Published on the pull request for its author to address." },
+  { value: "later", label: "Later", hint: "Kept accepted, with nothing planned yet." },
+];
+
+const severityOrder: FindingSeverity[] = ["important", "minor", "nit"];
+
+const severityLabels: Record<FindingSeverity, string> = { important: "Important", minor: "Minor", nit: "Nit" };
+
+function filterOf(review: FindingReview): Exclude<DecisionFilter, "all"> {
+  return review.decision === "accepted" ? review.plan : review.decision;
+}
+
+function triageCounts(findings: Finding[], reviews: Record<string, FindingReview>) {
+  const counts: Record<DecisionFilter, number> = { all: findings.length, pending: 0, fix: 0, comment: 0, later: 0, rejected: 0 };
+  for (const finding of findings) counts[filterOf(reviews[finding.id] ?? pendingReview)] += 1;
+  return counts;
+}
+
+/** Findings grouped by the review skill that reported them, most severe first. */
+function groupBySkill(findings: Finding[]) {
+  const groups = new Map<string, { skillName: string; findings: Finding[] }>();
+  for (const finding of findings) {
+    const group = groups.get(finding.nodeId) ?? { skillName: finding.skillName, findings: [] };
+    group.findings.push(finding);
+    groups.set(finding.nodeId, group);
+  }
+  for (const group of groups.values()) {
+    group.findings.sort((left, right) => severityOrder.indexOf(left.severity) - severityOrder.indexOf(right.severity));
+  }
+  return [...groups.entries()];
+}
+
+/** The chip a finding shows in the list: what happened to it, or what is planned. */
+function chipFor(review: FindingReview, result: FindingResult | undefined, published: boolean) {
+  if (review.decision === "pending") return { className: "pending", label: "To review" };
+  if (review.decision === "rejected") return { className: "rejected", label: "Rejected" };
+  if (published) return { className: "published", label: "Commented" };
+  if (result?.addressed) return { className: "addressed", label: "Addressed" };
+  const labels: Record<FindingPlan, string> = { fix: "To fix", comment: "To comment", later: "Later" };
+  return { className: `accepted plan-${review.plan}`, label: labels[review.plan] };
+}
+
+function FindingDetail({ finding, review, result, publishedIn, onDecide, onPlan }: {
+  finding: Finding;
+  review: FindingReview;
+  result: FindingResult | undefined;
+  publishedIn: string | undefined;
+  onDecide: (decision: FindingDecision) => void;
+  onPlan: (plan: FindingPlan) => void;
+}) {
+  return (
+    <article className="finding-detail" aria-labelledby="finding-title">
+      <div className="finding-meta">
+        <span className={`severity-badge ${finding.severity}`}>{severityLabels[finding.severity]}</span>
+        <span className="category-badge">{finding.category}</span>
+        <span className="finding-source">from {finding.skillName}</span>
+      </div>
+      <h3 id="finding-title">{finding.title}</h3>
+      <code className="finding-location">{finding.file}:{finding.line}</code>
+      <p className="finding-explanation">{finding.explanation}</p>
+      {result && (
+        <p className={`application-result ${result.addressed ? "addressed" : "not-addressed"}`}>
+          <strong>{result.addressed ? "Addressed by Claude Code:" : "Not addressed:"}</strong> {result.note}
+        </p>
+      )}
+      {publishedIn && (
+        <p className="application-result addressed">
+          <strong>Published for the author.</strong>{" "}
+          <button className="link-button" onClick={() => void openUrl(publishedIn)} type="button">Open the review</button>
+        </p>
+      )}
+
+      {finding.suggestedChange ? (
+        <section className="suggested-change">
+          <p className="inspector-label">Suggested change</p>
+          <p className="suggestion-description">{finding.suggestedChange.description}</p>
+          <DiffView diff={finding.suggestedChange.diff} />
+        </section>
+      ) : (
+        <p className="no-suggestion">No suggested change: Claude Code would decide how to address this.</p>
+      )}
+
+      <div className="decision-bar">
+        <div className="decision-buttons" role="group" aria-label="Decision">
+          <button aria-pressed={review.decision === "accepted"} className={`decision accept ${review.decision === "accepted" ? "active" : ""}`} onClick={() => onDecide("accepted")} type="button">Accept</button>
+          <button aria-pressed={review.decision === "rejected"} className={`decision reject ${review.decision === "rejected" ? "active" : ""}`} onClick={() => onDecide("rejected")} type="button">Reject</button>
+          {review.decision !== "pending" && <button className="link-button" onClick={() => onDecide("pending")} type="button">Undo</button>}
+        </div>
+        {review.decision === "accepted" && (
+          <div className="plan-options" role="radiogroup" aria-label="What to do with it">
+            {planOptions.map((option) => (
+              <button aria-checked={review.plan === option.value} className={review.plan === option.value ? "selected" : ""} key={option.value} onClick={() => onPlan(option.value)} role="radio" title={option.hint} type="button">
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+/**
+ * Lets the user triage each finding of the latest run, then have Claude Code
+ * fix the ones planned for a fix, or publish the others for the author.
+ */
+export function FindingsReview({
+  pullRequest, run, running, applying, onDecide, onPlan, onApply, onCancelApply, onPublished, onPushed,
+}: {
+  pullRequest: PullRequest;
+  run: WorkflowRun;
+  running: boolean;
+  applying: boolean;
+  onDecide: (findingIds: string[], decision: FindingDecision) => void;
+  onPlan: (findingId: string, plan: FindingPlan) => void;
+  onApply: () => void;
+  onCancelApply: (applicationId: string) => void;
+  onPublished: (review: PublishedReview) => void;
+  onPushed: (commit: PushedCommit) => void;
+}) {
+  const [filter, setFilter] = useState<DecisionFilter>("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
+
+  const reviewOf = (id: string) => run.reviews[id] ?? pendingReview;
+  const resultOf = (id: string) => run.application?.results[id];
+  const counts = useMemo(() => triageCounts(run.findings, run.reviews), [run.findings, run.reviews]);
+  const toComment = useMemo(() => plannedFindings(run, "comment"), [run]);
+  const visibleFindings = run.findings.filter((finding) => filter === "all" || filterOf(reviewOf(finding.id)) === filter);
+  const groups = groupBySkill(visibleFindings);
+  const selected = run.findings.find((finding) => finding.id === selectedId) ?? groups[0]?.[1].findings[0] ?? null;
+  const visiblePendingIds = visibleFindings.filter((finding) => reviewOf(finding.id).decision === "pending").map((finding) => finding.id);
+  const reviewSteps = run.steps.filter((step) => step.kind === "review");
+
+  const busy = running ? "Wait for the run to finish."
+    : applying ? "Wait for Claude Code to finish applying findings."
+    : !checkoutSha(run) ? "The run never checked the pull request out."
+    : null;
+  const applyBlocker = busy ?? (counts.fix ? null : "Accept findings and plan them as \"Fix with Claude\" first.");
+  const publishBlocker = busy ?? (toComment.length ? null : "Accept findings and plan them as \"Comment for author\" first.");
+
+  if (!reviewSteps.length) {
+    return (
+      <div className="panel"><div className="no-repositories">
+        <h3>No review skills in the last run</h3>
+        <p>Mark a skill as Review in the Skills or Workflow tab, then run the workflow again.</p>
+      </div></div>
+    );
+  }
+
+  if (!run.findings.length) {
+    return (
+      <div className="panel"><div className="no-repositories">
+        <h3>{running ? "Waiting for review skills…" : "No findings"}</h3>
+        <p>{running ? "Findings appear here as each review skill finishes." : "The review skills in this run reported nothing."}</p>
+      </div></div>
+    );
+  }
+
+  return (
+    <div className="findings-layout">
+      <section className="panel findings-list-panel" aria-label="Findings">
+        <div className="findings-toolbar">
+          <div className="filter-tabs" role="tablist" aria-label="Filter findings">
+            {decisionFilters.map((option) => (
+              <button aria-selected={filter === option.value} className={filter === option.value ? "selected" : ""} key={option.value} onClick={() => setFilter(option.value)} role="tab" type="button">
+                {option.label}<span>{counts[option.value]}</span>
+              </button>
+            ))}
+          </div>
+          <div className="bulk-actions">
+            <button className="select-all-button" disabled={!visiblePendingIds.length} onClick={() => onDecide(visiblePendingIds, "accepted")} type="button">Accept {visiblePendingIds.length} pending</button>
+            <button className="select-all-button" disabled={!visiblePendingIds.length} onClick={() => onDecide(visiblePendingIds, "rejected")} type="button">Reject {visiblePendingIds.length} pending</button>
+          </div>
+        </div>
+        <div className="findings-list">
+          {groups.length ? groups.map(([nodeId, group]) => (
+            <div className="finding-group" key={nodeId}>
+              <p className="stage-label">{group.skillName}</p>
+              {group.findings.map((finding) => {
+                const review = reviewOf(finding.id);
+                const chip = chipFor(review, resultOf(finding.id), Boolean(run.publishedIn[finding.id]));
+                return (
+                  <button aria-current={selected?.id === finding.id} className={`finding-row ${selected?.id === finding.id ? "selected" : ""} ${review.decision}`} key={finding.id} onClick={() => setSelectedId(finding.id)} type="button">
+                    <span className={`severity-dot ${finding.severity}`} title={severityLabels[finding.severity]} />
+                    <span className="finding-row-text">
+                      <strong>{finding.title}</strong>
+                      <small>{finding.file}:{finding.line}</small>
+                    </span>
+                    <span className={`decision-chip ${chip.className}`}>{chip.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )) : <div className="no-repositories"><h3>Nothing here</h3><p>No findings match this filter.</p></div>}
+        </div>
+      </section>
+
+      <section className="panel finding-detail-panel">
+        {selected ? (
+          <FindingDetail
+            finding={selected}
+            onDecide={(decision) => onDecide([selected.id], decision)}
+            onPlan={(findingPlan) => onPlan(selected.id, findingPlan)}
+            publishedIn={run.publishedIn[selected.id]}
+            result={resultOf(selected.id)}
+            review={reviewOf(selected.id)}
+          />
+        ) : <div className="no-repositories"><h3>Select a finding</h3></div>}
+      </section>
+
+      <footer className="update-bar">
+        <p>
+          <strong>{counts.fix}</strong> to fix · <strong>{counts.comment}</strong> to comment
+          {counts.pending > 0 && <> · {counts.pending} still to review</>}
+        </p>
+        <div className="update-actions">
+          <button
+            className="load-button"
+            disabled={Boolean(publishBlocker)}
+            onClick={() => setPublishing(true)}
+            title={publishBlocker ?? "Preview the review before anything is posted."}
+            type="button"
+          >
+            Publish {toComment.length || ""} for the author…
+          </button>
+          <button
+            className="load-button"
+            disabled={Boolean(applyBlocker)}
+            onClick={onApply}
+            title={applyBlocker ?? "Claude Code edits the pull request's local checkout. You review the changes before anything is pushed."}
+            type="button"
+          >
+            {applying ? <><span className="spinner" />Applying…</> : "Apply with Claude Code"}
+          </button>
+        </div>
+      </footer>
+
+      {run.application && (
+        <ApplicationDetails
+          application={run.application}
+          findings={run.findings}
+          lastPush={run.lastPush}
+          onCancel={() => run.application && onCancelApply(run.application.id)}
+          onPushed={onPushed}
+          pullRequest={pullRequest}
+          pushBlocker={busy}
+          run={run}
+        />
+      )}
+
+      {publishing && (
+        <PublishReviewDialog
+          findings={toComment}
+          onClose={() => setPublishing(false)}
+          onPublished={(review) => {
+            onPublished(review);
+            setPublishing(false);
+          }}
+          pullRequest={pullRequest}
+          run={run}
+        />
+      )}
+    </div>
+  );
+}

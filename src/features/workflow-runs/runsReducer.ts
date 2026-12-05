@@ -1,0 +1,205 @@
+import type { PullRequestKey } from "../workflows/model/types";
+import type {
+  ApplicationEvent, Finding, FindingApplication, FindingDecision, FindingPlan, FindingReview, PushedCommit, RunEvent,
+  RunStep, WorkflowRun,
+} from "./types";
+
+/** The latest run of each pull request's workflow. */
+export type WorkflowRunsState = Partial<Record<PullRequestKey, WorkflowRun>>;
+
+export type WorkflowRunsAction =
+  | { type: "runStarted"; run: WorkflowRun }
+  | { type: "runProgressed"; pullRequestKey: PullRequestKey; runId: string; event: RunEvent; receivedAt: string }
+  | { type: "findingsDecided"; pullRequestKey: PullRequestKey; findingIds: string[]; decision: FindingDecision }
+  | { type: "findingPlanned"; pullRequestKey: PullRequestKey; findingId: string; plan: FindingPlan }
+  | { type: "findingsPublished"; pullRequestKey: PullRequestKey; runId: string; findingIds: string[]; url: string }
+  | { type: "checkoutPushed"; pullRequestKey: PullRequestKey; runId: string; commit: PushedCommit }
+  | { type: "applicationStarted"; pullRequestKey: PullRequestKey; runId: string; application: FindingApplication }
+  | {
+    type: "applicationProgressed";
+    pullRequestKey: PullRequestKey;
+    applicationId: string;
+    event: ApplicationEvent;
+    receivedAt: string;
+  };
+
+/** How many activity lines each step keeps for display. */
+export const ACTIVITY_LIMIT = 40;
+
+export const pendingReview: FindingReview = { decision: "pending", plan: "later" };
+
+/** Accepting plans a fix in the next update; any other decision drops the plan. */
+export function reviewFor(decision: FindingDecision): FindingReview {
+  return { decision, plan: decision === "accepted" ? "fix" : "later" };
+}
+
+/** Only accepted findings can be planned; "later" keeps them accepted. */
+export function plan(review: FindingReview, next: FindingPlan): FindingReview {
+  return review.decision === "accepted" ? { ...review, plan: next } : review;
+}
+
+function planAll(reviews: Record<string, FindingReview>, findingIds: string[], next: FindingPlan) {
+  return {
+    ...reviews,
+    ...Object.fromEntries(findingIds.map((id) => [id, plan(reviews[id] ?? pendingReview, next)])),
+  };
+}
+
+function updateStep(steps: RunStep[], nodeId: string, update: (step: RunStep) => RunStep) {
+  return steps.map((step) => step.nodeId === nodeId ? update(step) : step);
+}
+
+export function applyRunEvent(run: WorkflowRun, event: RunEvent, receivedAt: string): WorkflowRun {
+  switch (event.type) {
+    case "runStatus":
+      return { ...run, statusMessage: event.message };
+    case "checkoutReady":
+      return { ...run, worktreePath: event.worktreePath, headSha: event.headSha };
+    case "stepStarted":
+      return { ...run, steps: updateStep(run.steps, event.nodeId, (step) => ({ ...step, status: "running" })) };
+    case "stepSession":
+      return { ...run, steps: updateStep(run.steps, event.nodeId, (step) => ({ ...step, sessionId: event.sessionId })) };
+    case "stepActivity":
+      return {
+        ...run,
+        steps: updateStep(run.steps, event.nodeId, (step) => ({
+          ...step,
+          activity: [...step.activity, event.text].slice(-ACTIVITY_LIMIT),
+        })),
+      };
+    case "stepFinished":
+      return {
+        ...run,
+        steps: updateStep(run.steps, event.nodeId, (step) => ({
+          ...step,
+          status: event.status,
+          summary: event.summary,
+          costUsd: event.costUsd,
+        })),
+        findings: [...run.findings, ...event.findings],
+        reviews: {
+          ...run.reviews,
+          ...Object.fromEntries(event.findings.map((finding) => [finding.id, pendingReview])),
+        },
+      };
+    case "runFinished":
+      return {
+        ...run,
+        finishedAt: receivedAt,
+        statusMessage: null,
+        error: event.error,
+        // Anything the run never reached is shown as skipped, not still waiting.
+        steps: run.steps.map((step) =>
+          step.status === "waiting" || step.status === "running" ? { ...step, status: "skipped" } : step),
+      };
+  }
+}
+
+/**
+ * Folds one application event into the run. Findings Claude addressed are
+ * done, so their plan becomes "later"; the rest stay planned for another try.
+ */
+export function applyApplicationEvent(run: WorkflowRun, event: ApplicationEvent, receivedAt: string): WorkflowRun {
+  const application = run.application;
+  if (!application) return run;
+  const update = (changes: Partial<FindingApplication>) => ({ ...run, application: { ...application, ...changes } });
+  switch (event.type) {
+    case "status":
+      return update({ statusMessage: event.message });
+    case "session":
+      return update({ sessionId: event.sessionId });
+    case "activity":
+      return update({ activity: [...application.activity, event.text].slice(-ACTIVITY_LIMIT) });
+    case "finished": {
+      const addressed = event.results.filter((result) => result.addressed).map((result) => result.findingId);
+      return {
+        ...update({
+          finishedAt: receivedAt,
+          status: event.status,
+          statusMessage: null,
+          summary: event.summary,
+          results: Object.fromEntries(event.results.map((result) => [result.findingId, result])),
+          changes: event.changes,
+          costUsd: event.costUsd,
+        }),
+        reviews: planAll(run.reviews, addressed, "later"),
+      };
+    }
+  }
+}
+
+function updateRun(state: WorkflowRunsState, pullRequestKey: PullRequestKey, update: (run: WorkflowRun) => WorkflowRun) {
+  const run = state[pullRequestKey];
+  return run ? { ...state, [pullRequestKey]: update(run) } : state;
+}
+
+export function workflowRunsReducer(state: WorkflowRunsState, action: WorkflowRunsAction): WorkflowRunsState {
+  switch (action.type) {
+    case "runStarted":
+      return { ...state, [action.run.pullRequestKey]: action.run };
+    case "runProgressed":
+      // A replaced run may still deliver events; only the latest run is kept.
+      if (state[action.pullRequestKey]?.id !== action.runId) return state;
+      return updateRun(state, action.pullRequestKey, (run) => applyRunEvent(run, action.event, action.receivedAt));
+    case "findingsDecided":
+      return updateRun(state, action.pullRequestKey, (run) => ({
+        ...run,
+        reviews: {
+          ...run.reviews,
+          ...Object.fromEntries(action.findingIds.map((id) => [id, reviewFor(action.decision)])),
+        },
+      }));
+    case "findingPlanned":
+      return updateRun(state, action.pullRequestKey, (run) => ({
+        ...run,
+        reviews: planAll(run.reviews, [action.findingId], action.plan),
+      }));
+    case "findingsPublished":
+      if (state[action.pullRequestKey]?.id !== action.runId) return state;
+      return updateRun(state, action.pullRequestKey, (run) => ({
+        ...run,
+        reviews: planAll(run.reviews, action.findingIds, "later"),
+        publishedIn: { ...run.publishedIn, ...Object.fromEntries(action.findingIds.map((id) => [id, action.url])) },
+      }));
+    case "checkoutPushed":
+      if (state[action.pullRequestKey]?.id !== action.runId) return state;
+      return updateRun(state, action.pullRequestKey, (run) => ({
+        ...run,
+        lastPush: action.commit,
+        application: run.application && { ...run.application, pushed: action.commit },
+      }));
+    case "applicationStarted":
+      if (state[action.pullRequestKey]?.id !== action.runId) return state;
+      return updateRun(state, action.pullRequestKey, (run) => ({ ...run, application: action.application }));
+    case "applicationProgressed":
+      if (state[action.pullRequestKey]?.application?.id !== action.applicationId) return state;
+      return updateRun(state, action.pullRequestKey, (run) => applyApplicationEvent(run, action.event, action.receivedAt));
+  }
+}
+
+export function isRunInProgress(run: WorkflowRun | undefined) {
+  return Boolean(run && !run.finishedAt);
+}
+
+export function isApplying(run: WorkflowRun | undefined) {
+  return run?.application?.status === "running";
+}
+
+/** Accepted findings with this plan. */
+export function plannedFindings(run: WorkflowRun, findingPlan: FindingPlan): Finding[] {
+  return run.findings.filter((finding) => {
+    const review = run.reviews[finding.id];
+    return review?.decision === "accepted" && review.plan === findingPlan;
+  });
+}
+
+/** The commit the checkout is at: the run's, or the last one pushed from it. */
+export function checkoutSha(run: WorkflowRun) {
+  return run.lastPush?.commitSha ?? run.headSha;
+}
+
+/** What the run's steps and its latest application cost together. */
+export function totalCostUsd(run: WorkflowRun) {
+  const stepsCost = run.steps.reduce((total, step) => total + (step.costUsd ?? 0), 0);
+  return stepsCost + (run.application?.costUsd ?? 0);
+}

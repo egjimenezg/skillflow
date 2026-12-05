@@ -1,0 +1,282 @@
+use serde_json::json;
+
+use super::{
+    add_costs, application_arguments, describe_tool_use, finish_step, interpret_line, report_arguments, resolve_command,
+    slash_commands_in_init, step_arguments, ResultMessage, StepContext, StepResult, StreamUpdate,
+};
+use crate::runs::{RunStepRequest, SkillKind, StepOutcome};
+
+const WORKTREE: &str = "/data/worktrees/octo/app/7";
+
+fn context() -> StepContext<'static> {
+    StepContext { run_id: "run-1", repository: "octo/app", pull_number: 7, base_ref: "main" }
+}
+
+fn step(kind: SkillKind) -> RunStepRequest {
+    RunStepRequest { node_id: "node-a".into(), skill_name: "code-review".into(), kind }
+}
+
+fn result(subtype: &str, text: &str, structured_output: Option<serde_json::Value>) -> ResultMessage {
+    ResultMessage {
+        succeeded: subtype == "success",
+        subtype: subtype.into(),
+        text: text.into(),
+        cost_usd: Some(0.19),
+        structured_output,
+    }
+}
+
+#[test]
+fn reads_the_command_list_from_the_init_event() {
+    let line = json!({ "type": "system", "subtype": "init", "slash_commands": ["clear", "code-review"] }).to_string();
+
+    assert_eq!(slash_commands_in_init(&line), Some(vec!["clear".to_string(), "code-review".to_string()]));
+    assert_eq!(slash_commands_in_init(r#"{"type":"assistant"}"#), None);
+}
+
+#[test]
+fn resolves_skills_by_exact_or_unique_plugin_prefixed_name() {
+    let commands: Vec<String> = ["code-review", "anthropic-skills:pdf", "a:dup", "b:dup"].map(String::from).to_vec();
+
+    assert_eq!(resolve_command(&commands, "code-review"), Some("code-review"));
+    assert_eq!(resolve_command(&commands, "pdf"), Some("anthropic-skills:pdf"));
+    assert_eq!(resolve_command(&commands, "dup"), None);
+    assert_eq!(resolve_command(&commands, "missing"), None);
+}
+
+#[test]
+fn review_steps_are_read_only_and_report_through_the_schema() {
+    let arguments = step_arguments("code-review", SkillKind::Review, &context());
+    let value_after = |flag: &str| {
+        arguments.iter().position(|argument| argument == flag).map(|index| arguments[index + 1].as_str())
+    };
+
+    assert_eq!(&arguments[..2], ["-p", "/code-review"]);
+    assert_eq!(
+        (value_after("--permission-mode"), value_after("--setting-sources"), value_after("--permission-prompts")),
+        (Some("dontAsk"), Some("user"), Some("none"))
+    );
+    assert!(!value_after("--allowedTools").unwrap().contains("Edit"));
+    assert!(value_after("--json-schema").is_some());
+    assert!(arguments.contains(&"--strict-mcp-config".to_string()));
+}
+
+#[test]
+fn transform_steps_may_edit_and_have_no_schema() {
+    let arguments = step_arguments("refactor", SkillKind::Transform, &context());
+
+    assert!(arguments.windows(2).any(|pair| pair == ["--permission-mode", "acceptEdits"]));
+    assert!(arguments.iter().any(|argument| argument.contains("Edit,Write")));
+    assert!(!arguments.contains(&"--json-schema".to_string()));
+}
+
+#[test]
+fn an_application_may_edit_stays_isolated_and_reports_through_its_schema() {
+    let arguments = application_arguments("Address these findings", &context(), "{\"type\":\"object\"}".into());
+    let value_after = |flag: &str| {
+        arguments.iter().position(|argument| argument == flag).map(|index| arguments[index + 1].as_str())
+    };
+
+    assert_eq!(
+        (
+            &arguments[..2],
+            value_after("--permission-mode"),
+            value_after("--setting-sources"),
+            value_after("--json-schema"),
+        ),
+        (
+            &["-p".to_string(), "Address these findings".to_string()][..],
+            Some("acceptEdits"),
+            Some("user"),
+            Some("{\"type\":\"object\"}"),
+        )
+    );
+    assert!(value_after("--append-system-prompt").unwrap().contains("Don't commit, push or open pull requests."));
+}
+
+#[test]
+fn the_report_turn_resumes_the_review_session_with_the_schema() {
+    let arguments = report_arguments("s-1", &context());
+
+    assert!(arguments[1].starts_with("Report every finding"));
+    assert!(arguments.windows(2).any(|pair| pair == ["--resume", "s-1"]));
+    assert!(arguments.windows(2).any(|pair| pair == ["--permission-mode", "dontAsk"]));
+    assert!(arguments.contains(&"--json-schema".to_string()));
+}
+
+#[test]
+fn a_step_costs_what_all_its_turns_cost() {
+    let skill_turn = Some(result("success", "prose findings", None));
+    let report_turn = Some(result("success", "", Some(json!({ "findings": [] }))));
+
+    let combined = add_costs(&skill_turn, report_turn).unwrap();
+
+    assert_eq!(
+        (combined.cost_usd, combined.structured_output),
+        (Some(0.38), Some(json!({ "findings": [] })))
+    );
+}
+
+#[test]
+fn turns_stream_events_into_session_activity_and_result_updates() {
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s-1" }).to_string();
+    let assistant = json!({ "type": "assistant", "message": { "content": [
+        { "type": "text", "text": "\nLooking at the diff first.\nMore detail." },
+        { "type": "tool_use", "name": "Read", "input": { "file_path": format!("{WORKTREE}/src/App.tsx") } }
+    ] } })
+    .to_string();
+    let finished = json!({
+        "type": "result", "subtype": "success", "is_error": false, "result": "ok",
+        "total_cost_usd": 0.19, "structured_output": { "findings": [] }
+    })
+    .to_string();
+
+    let updates: Vec<StreamUpdate> =
+        [init, assistant, finished, "not json".to_string()].iter().flat_map(|line| interpret_line(line, WORKTREE)).collect();
+
+    assert_eq!(
+        updates,
+        vec![
+            StreamUpdate::Session("s-1".into()),
+            StreamUpdate::Activity("Looking at the diff first.".into()),
+            StreamUpdate::Activity("Read src/App.tsx".into()),
+            StreamUpdate::Finished(result("success", "ok", Some(json!({ "findings": [] })))),
+        ]
+    );
+}
+
+#[test]
+fn treats_an_error_result_as_unsuccessful() {
+    let line = json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in" }).to_string();
+
+    let updates = interpret_line(&line, WORKTREE);
+
+    assert!(matches!(&updates[..], [StreamUpdate::Finished(message)] if !message.succeeded));
+}
+
+#[test]
+fn describes_tool_calls_briefly() {
+    let cases = [
+        ("Bash", json!({ "command": "git diff origin/main...HEAD" }), "Run git diff origin/main...HEAD"),
+        ("Grep", json!({ "pattern": "TODO" }), "Search for TODO"),
+        ("StructuredOutput", json!({ "findings": [] }), "Report findings"),
+        ("WebSearch", json!({ "query": "x" }), "WebSearch"),
+    ];
+    for (name, input, expected) in cases {
+        assert_eq!(describe_tool_use(name, &input, WORKTREE), expected);
+    }
+}
+
+#[test]
+fn a_review_step_succeeds_with_its_findings() {
+    let output = json!({ "findings": [{
+        "severity": "minor", "category": "naming", "title": "t", "explanation": "e",
+        "file": "a.ts", "line": 3, "suggestedChange": null
+    }] });
+
+    let finished = finish_step(&step(SkillKind::Review), &context(), Some(result("success", "", Some(output))), false, "");
+
+    assert_eq!(
+        (finished.outcome, finished.summary.as_str(), finished.findings.len(), finished.findings[0].id.as_str()),
+        (StepOutcome::Succeeded, "Reported 1 finding.", 1, "run-1:node-a:0")
+    );
+}
+
+#[test]
+fn a_review_step_without_structured_output_fails() {
+    let finished = finish_step(&step(SkillKind::Review), &context(), Some(result("success", "Looks fine", None)), false, "");
+
+    assert_eq!(finished, StepResult::failed("The skill finished without reporting findings.", Some(0.19)));
+}
+
+#[test]
+fn a_transform_step_reports_claudes_summary() {
+    let finished = finish_step(
+        &step(SkillKind::Transform),
+        &context(),
+        Some(result("success", "  Renamed three helpers.  ", None)),
+        false,
+        "",
+    );
+
+    assert_eq!(
+        finished,
+        StepResult { outcome: StepOutcome::Succeeded, summary: "Renamed three helpers.".into(), findings: vec![], cost_usd: Some(0.19) }
+    );
+}
+
+#[test]
+fn explains_how_a_step_failed() {
+    let over_budget = finish_step(&step(SkillKind::Transform), &context(), Some(result("error_max_budget_usd", "", None)), false, "");
+    let no_result = finish_step(&step(SkillKind::Transform), &context(), None, false, "warning\nError: not logged in\n");
+
+    assert_eq!(
+        (over_budget.summary.as_str(), no_result.summary.as_str()),
+        ("Stopped at the step's $5 budget.", "Claude Code exited without a result: Error: not logged in")
+    );
+}
+
+#[test]
+fn cancellation_wins_over_whatever_the_step_reported() {
+    let finished = finish_step(&step(SkillKind::Review), &context(), Some(result("success", "", None)), true, "");
+
+    assert_eq!((finished.outcome, finished.summary.as_str()), (StepOutcome::Cancelled, "Cancelled."));
+}
+
+/// Runs a real transform step and a real review step with the installed
+/// Claude Code, against a scratch repository with a small diff. It costs
+/// money and needs a logged-in `claude`, so it only runs on request:
+/// `cargo test runs_real_steps -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn runs_real_steps_against_a_scratch_repository() {
+    use std::process::Command;
+
+    let repository = std::env::temp_dir().join(format!("skillflow-steps-{}", std::process::id()));
+    std::fs::create_dir_all(&repository).unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git").arg("-C").arg(&repository).args(args).status().unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::write(repository.join("calc.py"), "def add(a, b):\n    return a + b\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "base"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    std::fs::write(
+        repository.join("calc.py"),
+        "def add(a, b):\n    return a + b\n\n\ndef average(values):\n    total = 0\n    for value in values:\n        total = total + value\n    result = total / len(values)\n    return result\n",
+    )
+    .unwrap();
+    git(&["commit", "--quiet", "-am", "add average"]);
+
+    let context = StepContext { run_id: "e2e", repository: "octo/app", pull_number: 1, base_ref: "main" };
+    let report = |progress: super::StepProgress| match progress {
+        super::StepProgress::Session(id) => println!("  session {id}"),
+        super::StepProgress::Activity(text) => println!("  · {text}"),
+    };
+
+    tauri::async_runtime::block_on(async {
+        let tools = &crate::environment::tools().await.unwrap();
+        let commands = super::available_commands(tools, &repository).await.unwrap();
+        let (_cancel, mut cancelled) = tokio::sync::watch::channel(false);
+
+        for (skill, kind) in [("simplify", SkillKind::Transform), ("code-review", SkillKind::Review)] {
+            let command = resolve_command(&commands, skill).unwrap();
+            let step = RunStepRequest { node_id: skill.into(), skill_name: skill.into(), kind };
+            println!("{skill}:");
+            let result = super::run_step(tools, &repository, command, &step, &context, &mut cancelled, &report).await;
+            println!("  => {:?} ${:?}: {}", result.outcome, result.cost_usd, result.summary);
+            for finding in &result.findings {
+                println!("  [{:?}] {}:{} {}", finding.severity, finding.file, finding.line, finding.title);
+            }
+            assert_eq!(result.outcome, StepOutcome::Succeeded, "{skill}");
+        }
+    });
+
+    let diff = Command::new("git").arg("-C").arg(&repository).args(["diff", "--stat"]).output().unwrap();
+    println!("worktree changes after the transform step:\n{}", String::from_utf8_lossy(&diff.stdout));
+    std::fs::remove_dir_all(&repository).unwrap();
+}

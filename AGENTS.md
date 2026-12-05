@@ -2,7 +2,7 @@
 
 Guidance for coding agents working in this repository.
 
-Skillflow is a Tauri 2 desktop app (Rust backend, React 19 + TypeScript + Vite frontend). It has two views: a GitHub pull request dashboard and an inventory of the user's Claude Code skills (`~/.claude/skills`).
+Skillflow is a Tauri 2 desktop app (Rust backend, React 19 + TypeScript + Vite frontend). It has two views: a GitHub pull request dashboard and an inventory of the user's Claude Code skills (`~/.claude/skills` and the skills of their enabled plugins). Opening an open or draft pull request shows its workspace, where the user assigns skills, arranges them as a workflow graph, and triages the findings of review skills.
 
 ## Commands
 
@@ -11,14 +11,16 @@ npm install                 # frontend deps (Rust deps are fetched by cargo)
 npm run tauri dev           # run the desktop app; starts Vite on :1420 (strictPort) automatically
 npm run tauri build         # production bundle
 npm run build               # type-check (tsc) + Vite build of the frontend only
+npm test                    # frontend unit tests (Vitest)
+npx vitest run src/features/workflows        # one folder's tests
 
 cd src-tauri
 cargo test                                   # all Rust tests
 cargo test rejects_path_traversal            # one test, by name substring
-cargo test scans_the_local_skills_directory -- --ignored --nocapture   # machine-specific scan of your real ~/.claude/skills
+cargo test scans_the_local_skills_directory -- --ignored --nocapture   # machine-specific scan of your real ~/.claude/skills and plugins
 ```
 
-There is no frontend test runner or linter configured. `npm run build` (strict `tsc`, with `noUnusedLocals`/`noUnusedParameters`) is the frontend check.
+There is no frontend linter configured. The frontend checks are `npm run build` (strict `tsc`, with `noUnusedLocals`/`noUnusedParameters`) and `npm test`.
 
 ## Testing
 
@@ -26,10 +28,56 @@ Put Rust unit tests in a sibling file, not inline. `foo.rs` declares `#[cfg(test
 
 `src-tauri/tests/` holds Cargo integration tests, which can see only the public API of `skillflow_lib`. Use it for command-level tests, not for private helpers.
 
+Frontend tests are Vitest files next to the module they test (`graph.ts` → `graph.test.ts`). They cover pure logic (graph operations, reducers); there is no DOM test setup.
+
+## Frontend conventions
+
+### Feature folders
+Code is grouped by feature under `src/features/<feature>/`. Inside a feature, files sit in segments by kind:
+- `model/`: pure TypeScript with no React imports: types, reducers, domain logic, and their tests. A reducer lives in the `model/` of the feature that owns its state.
+- `components/`: React components, plus adapters that only serve rendering (`flowAdapter.ts`).
+- `hooks/`: one custom hook per file, named after the hook (`hooks/useWorkflow.ts`).
+- The provider stays at the feature root (`WorkflowsProvider.tsx`); it is the feature's entry point.
+
+A small feature keeps its components and model files side by side at its root, with only `hooks/` as a folder. Split it into `model/` and `components/` once it holds several of each (`workflows/` is split; `skills/` is flat). Features import each other's segments directly (workflows uses `skills/hooks/useSharedSkillInventory`). Code that belongs to no feature, such as a generic UI helper, goes in `src/components/` or `src/hooks/`.
+
+Hooks that read a provider's state follow the same rule. The provider file exports its context (`WorkflowsContext`), and the hook files import it. The provider never imports those hooks, so there is no import cycle. Components read a context only through its hooks, never with `useContext` directly.
+
+### Doc comments
+Use `/** */` comments (TSDoc) on exported functions, hooks and components when the name and types don't tell the whole story. Editors show them on hover wherever the code is used.
+- Explain what the types can't: behaviour, constraints, units, side effects, and why the code is shaped this way. For example: when a promise resolves or rejects, or that a number is in pixels.
+- Never repeat the types. Write `@param name - description`, never `@param {string} name`, and only when the name and type don't already say it.
+- Use tags only when they add something: `@returns` for a result that isn't obvious, `@throws` (TypeScript doesn't track exceptions), `@deprecated`, `@example`, `{@link …}`.
+- If renaming a parameter or a type would make a comment pointless, don't write it.
+
 ## Architecture
 
 ### Rust owns secrets, network and filesystem access
 - **GitHub tokens never reach the webview.** `connect_github_account` validates the token, stores it in the managed `Accounts` state (`src-tauri/src/lib.rs`), and returns only the account and its repositories. Every later command addresses the account by its numeric GitHub id. Keep it that way: no command should return a token, and `ConnectedAccount` (`src/features/accounts/types.ts`) intentionally has no token field. Accounts live only in memory, so they are gone after a restart.
+- **Two ways to reach GitHub** (`GitHubAccess` in `src-tauri/src/github.rs`). A pasted fine-grained token is sent to the REST API by Rust. An account connected with the GitHub CLI (`connect_github_cli_account`, for organizations that block fine-grained tokens) goes through `gh api --method GET` (`github_cli.rs`), so Skillflow never holds a token for it; don't read one out with `gh auth token`. Both routes take the same API paths and return the same JSON, so commands call `github::get`/`get_all` and don't need to know which one an account uses.
+- Tools like `gh`, `git` and `claude` are found through `src-tauri/src/environment.rs`, which reads the login shell's `PATH`, because an app opened from Finder doesn't have it.
+
+### Errors say what is missing
+Commands return errors as plain strings, and the webview shows them unchanged (a run's error appears in the workspace banner). Don't swallow an error or replace it with a generic failure. When Skillflow adds its own explanation, keep what git, `gh`, GitHub or the OS reported after it, with `github::with_detail` (for example `… It needs the repo scope and access to this repository … (git: remote: Repository not found.)`). Authentication and permissions are set up outside Skillflow, so it reports them and doesn't work around them: no retries with other credentials, no fallbacks.
 
 ### Skill parsing
 `skills.rs` parses `SKILL.md` frontmatter with a small hand-written parser on purpose, not a YAML crate. It reads only `key: value` scalars and `- item` sequences, and skips anything else so that one unusual file can't fail the whole scan. A skill without `name` falls back to its directory name. Results are sorted by name, case-insensitively.
+
+Plugin skills (`skills/plugins.rs`) follow the rules Claude Code loads them by for a step, which reads only user settings: a plugin enabled in `~/.claude/settings.json` with a user-scope install in `~/.claude/plugins/installed_plugins.json`, and only the folders directly under its `skills/` plus those its manifest lists (a plugin's unlisted `in-progress/` skills don't load). Each one runs as `/<plugin>:<name>`, which is its `command` and what a workflow node stores as `skillName`. Unreadable plugin files are reported in the inventory's `problems`, and the user's own skills are still listed.
+
+### Pull request workflows
+- **The workflow graph is the model; order is derived.** `src/features/workflows/model/types.ts` stores a pull request's workflow as nodes (skills) and edges (`from → to`: `to` runs after `from`). `executionStages` in `graph.ts` derives the order with a topological sort. Stages run one after another today; a stage with several nodes is where parallel execution would go. Don't add a stored order field.
+- **All graph edits go through the pure functions in `graph.ts`**, wrapped by `workflowsReducer`. `connect` refuses self-loops, duplicate edges and cycles, so no caller can introduce a cycle. `removeNode` reconnects a node's predecessors to its successors.
+- **React Flow only renders the graph.** `flowAdapter.ts` turns a `Workflow` into React Flow nodes and edges. `WorkflowEditor` turns React Flow events back into workflow actions. Selection and measured sizes stay in React Flow's local state. In React Flow 13 a bare number for `padding` is pixels, not a fraction.
+- **Runs are separate from definitions.** `src/features/workflow-runs/` keeps each pull request's latest run with a snapshot of its steps, its findings, and the user's review of each finding. An accepted finding has a `plan`: `fix` (Claude Code addresses it in the next update), `comment` (published for the author) or `later`.
+- **Runs execute in Rust** (`src-tauri/src/runs.rs`). `start_workflow_run` fetches the pull request into a bare repository under the app data folder and checks it out into a per-PR worktree (`runs/checkout.rs`), then runs the steps in execution order, each as its own `claude -p` process in that worktree (`runs/claude.rs`). Progress streams to the webview as `RunEvent`s over a Tauri channel (`src/lib/tauri/workflowRuns.ts`). One run per pull request at a time; a failed or cancelled step stops the run.
+- **Step permissions follow the skill kind.** Review steps run with `--permission-mode dontAsk` and read-only tools; transform steps with `acceptEdits`. Every step uses `--setting-sources user --strict-mcp-config`, so the checked-out repository's hooks and MCP servers never load. Keep that: the worktree may hold someone else's code.
+- **Findings come from `--json-schema`** (`runs/findings.rs`, mirrored by `Finding` in `src/lib/tauri/types.ts`). Review skills with their own report format answer in prose; the runner then resumes the session for one more turn that reports the findings through the schema.
+- **Checkouts always use the GitHub CLI's login**, whichever way the account was connected: git gets `gh auth git-credential` as its only credential helper. A pasted token is only for listing repositories and pull requests (Metadata and Pull requests: Read); never send it to git. The helper reaches git only through `GIT_CONFIG_*` environment variables, never arguments or config files.
+- **Applying findings is local until the user pushes** (`runs/apply.rs`). `start_finding_application` runs one editing session in the run's worktree for the findings planned as `fix`. It refuses if the worktree's `HEAD` isn't the expected commit (the run's `headSha`, or the last pushed one), reports whether each finding was addressed through `--json-schema`, and returns the worktree's diff. It shares `ActiveRuns` with runs and pushes, so only one of them works on a pull request at a time. A new run replaces the worktree and discards unpushed edits.
+- **Pushing is a separate, explicit step** (`push_checkout`, `checkout::commit_and_push`). After the user has seen the diff, it commits with their own git identity and pushes, never forced, to the pull request's head branch (`head.repo`, which may be a fork). If the push is refused, the commit is undone so the edits are uncommitted again. Commits and pushes use `--no-verify`, because the checkout holds someone else's code and its git hooks must not run.
+- **Publishing findings is one "Comment" review** (`runs/publish.rs`). `draft_findings_review` pins each finding to its line when that line is in the pull request's diff (read from the bare repository), and writes the rest into the summary, since GitHub refuses inline comments elsewhere. The user previews the draft and can edit the summary, and `publish_findings_review` posts exactly that draft.
+- **Every write to GitHub goes through the GitHub CLI's login** (`github_cli::post`, and `gh auth git-credential` for pushes), whichever way the account was connected. A pasted token stays read-only.
+- `cargo test runs_real_steps -- --ignored --nocapture` runs a real transform step and a real review step with your installed `claude`, and `cargo test applies_real_findings -- --ignored --nocapture` applies two real findings (both cost money).
+- **Workflows and runs live only in memory** (`WorkflowsProvider`, `WorkflowRunsProvider`), like accounts. Persisting them belongs in Rust, not `localStorage`.
+
