@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{fetch_config, fetch_error, fetch_refspecs, layout};
+use super::{blob_named, fetch_config, fetch_error, fetch_refspecs, layout};
 
 #[test]
 fn keeps_one_bare_repository_per_repo_and_one_worktree_per_pull_request() {
@@ -42,6 +42,21 @@ fn reports_what_git_said_for_other_failures() {
     assert_eq!(
         message,
         "Could not fetch the pull request. (git: fatal: unable to access: Could not resolve host: github.com)"
+    );
+}
+
+#[test]
+fn finds_only_a_file_with_exactly_the_requested_path() {
+    let listing = b"100644 blob aaaa\tsrc/main.rs\0040000 tree bbbb\tsrc/lib\0";
+
+    assert_eq!(
+        (
+            blob_named(listing, "src/main.rs"),
+            blob_named(listing, "src/lib"),
+            blob_named(listing, "src/other.rs"),
+            blob_named(b"", "src/main.rs"),
+        ),
+        (Some("aaaa".to_string()), None, None, None)
     );
 }
 

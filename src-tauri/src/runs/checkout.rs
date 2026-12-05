@@ -170,6 +170,9 @@ pub struct PushTarget<'a> {
 /// A file as it is in `commit`, read from the bare repository. `None` when the
 /// commit has no such file. Git resolves `path` inside the commit, so it can't
 /// reach anything else on disk.
+///
+/// Any other failure, such as the commit missing from the bare repository,
+/// is an error with git's own words, so it isn't mistaken for a missing file.
 pub async fn file_at_commit(
     tools: &Tools,
     data_dir: &Path,
@@ -181,13 +184,51 @@ pub async fn file_at_commit(
     if !bare.join("HEAD").exists() {
         return Err("This pull request hasn't been checked out yet. Run the workflow first.".into());
     }
-    let output = Git { tools }
+    let git = Git { tools };
+    let unreadable = |stderr: &[u8]| {
+        let summary = format!("Could not read {path} from the reviewed commit {commit}.");
+        with_detail(summary, "git", Some(&reported_lines(&String::from_utf8_lossy(stderr))))
+    };
+
+    // ls-tree lists nothing for a path the commit doesn't have, and fails only
+    // when the commit itself can't be read. Literal pathspecs keep `*` or `:`
+    // in a path from matching other files.
+    let listing = git
         .command(Some(&bare))
-        .args(["cat-file", "blob", &format!("{commit}:{path}")])
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .args(["ls-tree", "-z", commit, "--", path])
         .output()
         .await
         .map_err(|error| format!("Could not run git: {error}"))?;
-    Ok(output.status.success().then_some(output.stdout))
+    if !listing.status.success() {
+        return Err(unreadable(&listing.stderr));
+    }
+    let Some(blob) = blob_named(&listing.stdout, path) else {
+        return Ok(None);
+    };
+
+    let contents = git
+        .command(Some(&bare))
+        .args(["cat-file", "blob", &blob])
+        .output()
+        .await
+        .map_err(|error| format!("Could not run git: {error}"))?;
+    if !contents.status.success() {
+        return Err(unreadable(&contents.stderr));
+    }
+    Ok(Some(contents.stdout))
+}
+
+/// The object id of the file `path` in `git ls-tree -z` output, whose
+/// entries read `<mode> <type> <object>\t<path>`. Directories and
+/// submodules aren't files, so they give `None`.
+fn blob_named(listing: &[u8], path: &str) -> Option<String> {
+    String::from_utf8_lossy(listing).split('\0').find_map(|entry| {
+        let (header, name) = entry.split_once('\t')?;
+        let mut fields = header.split(' ');
+        let (_mode, kind, object) = (fields.next()?, fields.next()?, fields.next()?);
+        (name == path && kind == "blob").then(|| object.to_string())
+    })
 }
 
 /// Commits everything in the worktree and pushes it to the pull request's
