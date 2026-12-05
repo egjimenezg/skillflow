@@ -45,7 +45,8 @@ export type PullRequest = {
   html_url: string;
   repository_full_name: string;
   user: { login: string; avatar_url: string };
-  head: { ref: string };
+  /** `repo` is where the branch lives (a fork's, for a pull request from one); `null` once that repository is deleted. */
+  head: { ref: string; repo: { full_name: string } | null };
   base: { ref: string };
 };
 
@@ -122,3 +123,79 @@ export type RunEvent =
   | { type: "stepActivity"; nodeId: string; text: string }
   | { type: "stepFinished"; nodeId: string; status: StepOutcome; summary: string; findings: Finding[]; costUsd: number | null }
   | { type: "runFinished"; error: string | null };
+
+/** What `start_finding_application` applies: accepted findings, in the run's checkout. */
+export type ApplyRequest = {
+  applicationId: string;
+  repository: string;
+  pullNumber: number;
+  baseRef: string;
+  /** The commit the run checked out; Rust refuses if the checkout moved since. */
+  headSha: string;
+  findings: Pick<Finding, "id" | "severity" | "title" | "explanation" | "file" | "line" | "suggestedChange">[];
+};
+
+/** Mirrors `publish::DraftRequest` in `src-tauri/src/runs/publish.rs`. */
+export type DraftRequest = {
+  repository: string;
+  baseRef: string;
+  /** The commit the findings were reported on. */
+  headSha: string;
+  findings: Pick<Finding, "id" | "skillName" | "severity" | "category" | "title" | "explanation" | "file" | "line" | "suggestedChange">[];
+};
+
+/** A review exactly as it will be posted. Mirrors `publish::ReviewDraft`. */
+export type ReviewDraft = {
+  commitSha: string;
+  /** The review's summary; the user may edit it before publishing. */
+  body: string;
+  /** Findings pinned to a line of the pull request's diff. */
+  comments: { findingId: string; path: string; line: number; body: string }[];
+  /** Findings on lines the pull request doesn't change, written into `body` instead. */
+  summaryFindingIds: string[];
+};
+
+export type PublishedReview = {
+  url: string;
+  findingIds: string[];
+};
+
+/** Mirrors `runs::PushRequest` in `src-tauri/src/runs.rs`. */
+export type PushRequest = {
+  pushId: string;
+  repository: string;
+  pullNumber: number;
+  headRepository: string;
+  headRef: string;
+  /** The commit the checkout must be at; Rust refuses to push otherwise. */
+  expectedSha: string;
+  message: string;
+};
+
+export type PushedCommit = {
+  commitSha: string;
+  url: string;
+};
+
+/** Mirrors `apply::FindingResult` in `src-tauri/src/runs/apply.rs`. */
+export type FindingResult = {
+  findingId: string;
+  addressed: boolean;
+  /** What changed, or why it wasn't addressed. */
+  note: string;
+};
+
+/** Mirrors `apply::ApplicationEvent`; `finished` is always last. */
+export type ApplicationEvent =
+  | { type: "status"; message: string }
+  | { type: "session"; sessionId: string }
+  | { type: "activity"; text: string }
+  | {
+    type: "finished";
+    status: StepOutcome;
+    summary: string;
+    results: FindingResult[];
+    /** The checkout's diff against the pull request's head; `null` if it couldn't be read. */
+    changes: string | null;
+    costUsd: number | null;
+  };

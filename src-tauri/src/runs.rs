@@ -4,10 +4,18 @@
 //! the slash command of each skill, then runs the steps one after another, each
 //! as its own `claude -p` process (`claude`). Progress streams to the webview
 //! over a Tauri channel as `RunEvent`s.
+//!
+//! Afterwards, the findings the user accepted can be applied in that same
+//! worktree (`apply`), and the edits reviewed, then committed and pushed to
+//! the pull request's branch (`push_checkout`). Findings can also be
+//! published for the author as one review (`publish`). Every write to GitHub
+//! goes through the GitHub CLI's login.
 
+mod apply;
 mod checkout;
 mod claude;
 mod findings;
+mod publish;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -19,6 +27,8 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
 use crate::{environment, github_cli, valid_repository, Accounts};
+use apply::{ApplicationEvent, ApplyRequest};
+use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepProgress, StepResult};
 use findings::Finding;
 
@@ -79,7 +89,8 @@ pub enum RunEvent {
     RunFinished { error: Option<String> },
 }
 
-/// Runs in progress, each with the pull request it holds and its cancel switch.
+/// Runs and finding applications in progress, each with the pull request it
+/// holds and its cancel switch.
 #[derive(Default)]
 pub struct ActiveRuns(Mutex<HashMap<String, ActiveRun>>);
 
@@ -89,11 +100,11 @@ struct ActiveRun {
 }
 
 impl ActiveRuns {
-    /// One run per pull request at a time, because runs share its worktree.
+    /// One run or application per pull request at a time, because they share its worktree.
     fn register(&self, run_id: &str, pull_request: &str) -> Result<watch::Receiver<bool>, String> {
         let mut runs = self.0.lock().map_err(|_| "The run registry is unavailable.".to_string())?;
         if runs.values().any(|run| run.pull_request == pull_request) {
-            return Err("A run is already in progress for this pull request.".into());
+            return Err("Claude Code is already working on this pull request. Wait for it to finish, or cancel it.".into());
         }
         let (cancel, cancelled) = watch::channel(false);
         runs.insert(run_id.to_string(), ActiveRun { pull_request: pull_request.to_string(), cancel });
@@ -128,10 +139,7 @@ pub async fn start_workflow_run(
     // The pull request must belong to a connected account, but its code is
     // fetched with the GitHub CLI's login, never with the account's token.
     accounts.access(request.account_id)?;
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("Could not find Skillflow's data folder: {error}"))?;
+    let data_dir = data_dir(&app)?;
     let pull_request = format!("{}#{}", request.repository, request.pull_number);
     let cancel = runs.register(&request.run_id, &pull_request)?;
 
@@ -143,7 +151,149 @@ pub async fn start_workflow_run(
     Ok(())
 }
 
-/// Interrupts a run's current step; the run then ends with a `runFinished` event.
+/// Applies the accepted findings in the run's checkout and returns once that is
+/// under way; progress arrives on `on_event`, ending with `finished`.
+#[tauri::command]
+pub async fn start_finding_application(
+    app: AppHandle,
+    runs: State<'_, ActiveRuns>,
+    request: ApplyRequest,
+    on_event: Channel<ApplicationEvent>,
+) -> Result<(), String> {
+    apply::validate(&request)?;
+    let data_dir = data_dir(&app)?;
+    let pull_request = format!("{}#{}", request.repository, request.pull_number);
+    let cancel = runs.register(&request.application_id, &pull_request)?;
+
+    tauri::async_runtime::spawn(async move {
+        let send = |event: ApplicationEvent| {
+            let _ = on_event.send(event);
+        };
+        let finished = apply::apply(&request, &data_dir, cancel, &send).await;
+        app.state::<ActiveRuns>().finish(&request.application_id);
+        send(finished);
+    });
+    Ok(())
+}
+
+/// Places the findings for a review: inline where the pull request's diff
+/// allows it, in the summary otherwise. Nothing is sent to GitHub.
+#[tauri::command]
+pub async fn draft_findings_review(app: AppHandle, request: DraftRequest) -> Result<ReviewDraft, String> {
+    publish::validate_draft_request(&request)?;
+    let tools = environment::tools().await?;
+    let diff = checkout::pull_request_diff(
+        &tools,
+        &data_dir(&app)?,
+        &request.repository,
+        &request.base_ref,
+        &request.head_sha,
+    )
+    .await?;
+    Ok(publish::draft(&request, &diff))
+}
+
+/// Posts a draft, exactly as the user saw it, as a "Comment" review.
+#[tauri::command]
+pub async fn publish_findings_review(request: PublishRequest) -> Result<PublishedReview, String> {
+    publish::validate_publish_request(&request)?;
+    let path = format!("repos/{}/pulls/{}/reviews", request.repository, request.pull_number);
+    let review = github_cli::post(&path, &publish::review_payload(&request.draft)).await?;
+    let url = review
+        .get("html_url")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://github.com/{}/pull/{}", request.repository, request.pull_number));
+    Ok(PublishedReview { url, finding_ids: publish::published_finding_ids(&request.draft) })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushRequest {
+    push_id: String,
+    repository: String,
+    pull_number: u64,
+    /// Where the pull request's branch lives; a fork's, for a pull request from one.
+    head_repository: String,
+    head_ref: String,
+    /// The commit the checkout should be at, so nothing unexpected is pushed.
+    expected_sha: String,
+    message: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushedCommit {
+    commit_sha: String,
+    url: String,
+}
+
+/// Commits the checkout's changes and pushes them to the pull request's branch.
+#[tauri::command]
+pub async fn push_checkout(
+    app: AppHandle,
+    runs: State<'_, ActiveRuns>,
+    request: PushRequest,
+) -> Result<PushedCommit, String> {
+    validate_push(&request)?;
+    let data_dir = data_dir(&app)?;
+    let pull_request = format!("{}#{}", request.repository, request.pull_number);
+    runs.register(&request.push_id, &pull_request)?;
+    let pushed = push(&request, &data_dir).await;
+    runs.finish(&request.push_id);
+    pushed
+}
+
+async fn push(request: &PushRequest, data_dir: &Path) -> Result<PushedCommit, String> {
+    let tools = environment::tools().await?;
+    let worktree = checkout::layout(data_dir, &request.repository, request.pull_number).worktree;
+    if !worktree.is_dir() {
+        return Err("This pull request's checkout is gone, so there is nothing to push.".into());
+    }
+    let head = checkout::head_sha(&tools, &worktree).await?;
+    if head != request.expected_sha {
+        return Err(format!(
+            "The checkout is at {head}, not at {}, so Skillflow won't push it. Run the workflow again.",
+            request.expected_sha
+        ));
+    }
+    let credential_helper = github_cli::git_credential_helper().await?;
+    let target = checkout::PushTarget {
+        url: format!("https://github.com/{}.git", request.head_repository),
+        repository: &request.head_repository,
+        branch: &request.head_ref,
+    };
+    let commit_sha = checkout::commit_and_push(&tools, &worktree, &credential_helper, &target, &request.message).await?;
+    Ok(PushedCommit { url: format!("https://github.com/{}/commit/{commit_sha}", request.head_repository), commit_sha })
+}
+
+fn validate_push(request: &PushRequest) -> Result<(), String> {
+    if !valid_repository(&request.repository) || !valid_repository(&request.head_repository) {
+        return Err("This pull request's repository name is invalid.".into());
+    }
+    if !valid_branch_name(&request.head_ref) {
+        return Err("This pull request's branch name is not supported.".into());
+    }
+    if !valid_identifier(&request.push_id) || !valid_commit(&request.expected_sha) {
+        return Err("The checkout's commit is unknown. Run the workflow again.".into());
+    }
+    if request.message.trim().is_empty() {
+        return Err("Write a commit message first.".into());
+    }
+    if request.message.len() > 20_000 {
+        return Err("The commit message is too long.".into());
+    }
+    Ok(())
+}
+
+fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not find Skillflow's data folder: {error}"))
+}
+
+/// Interrupts a run's current step, or a finding application. Either still
+/// ends with its final event (`runFinished` or `finished`).
 #[tauri::command]
 pub fn cancel_workflow_run(run_id: String, runs: State<'_, ActiveRuns>) {
     runs.cancel(&run_id);
@@ -256,6 +406,10 @@ fn validate(request: &RunRequest) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn valid_commit(sha: &str) -> bool {
+    matches!(sha.len(), 40 | 64) && sha.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn valid_identifier(value: &str) -> bool {

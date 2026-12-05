@@ -3,10 +3,12 @@
  * found. A run is kept separate from the workflow definition: it snapshots the
  * steps it ran, so editing the graph afterwards leaves its findings intact.
  */
-import type { Finding } from "../../lib/tauri/types";
-import type { PullRequestKey, SkillKind } from "../workflows/types";
+import type { Finding, FindingResult, PushedCommit, StepOutcome } from "../../lib/tauri/types";
+import type { PullRequestKey, SkillKind } from "../workflows/model/types";
 
-export type { Finding, FindingSeverity, RunEvent, SuggestedChange } from "../../lib/tauri/types";
+export type {
+  ApplicationEvent, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, SuggestedChange,
+} from "../../lib/tauri/types";
 
 /** `skipped`: a step after a failed or cancelled one, which never started. */
 export type StepStatus = "waiting" | "running" | "succeeded" | "failed" | "cancelled" | "skipped";
@@ -28,12 +30,38 @@ export type RunStep = {
 export type FindingDecision = "pending" | "accepted" | "rejected";
 
 /**
- * The user's call on one finding. Accepting a finding does not commit to fixing
- * it now: an accepted finding can be deferred by clearing `addressInNextUpdate`.
+ * What to do with an accepted finding: have Claude Code fix it in the next
+ * update, publish it as a comment for the pull request's author, or leave it
+ * for later.
  */
+export type FindingPlan = "fix" | "comment" | "later";
+
+/** The user's call on one finding. Accepting it plans a fix, which can be changed. */
 export type FindingReview = {
   decision: FindingDecision;
-  addressInNextUpdate: boolean;
+  /** Only meaningful while the finding is accepted. */
+  plan: FindingPlan;
+};
+
+/** Claude Code addressing the run's queued findings in its checkout. */
+export type FindingApplication = {
+  id: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: "running" | StepOutcome;
+  statusMessage: string | null;
+  /** The findings it was asked to address. */
+  findingIds: string[];
+  sessionId: string | null;
+  /** The most recent things it did, oldest first. */
+  activity: string[];
+  summary: string | null;
+  results: Record<string, FindingResult>;
+  /** The checkout's diff against the pull request's head, once finished. */
+  changes: string | null;
+  costUsd: number | null;
+  /** The commit these changes were pushed in, once they were. */
+  pushed: PushedCommit | null;
 };
 
 export type WorkflowRun = {
@@ -52,4 +80,10 @@ export type WorkflowRun = {
   steps: RunStep[];
   findings: Finding[];
   reviews: Record<string, FindingReview>;
+  /** The latest application of this run's findings, if any. */
+  application: FindingApplication | null;
+  /** The last commit pushed from the checkout; the checkout is at it since. */
+  lastPush: PushedCommit | null;
+  /** The review each published finding went out in, by finding id. */
+  publishedIn: Record<string, string>;
 };

@@ -1,5 +1,5 @@
-import { skillKindLabels } from "./skillKind";
-import type { SkillKind } from "./types";
+import { skillKindLabels } from "../model/skillKind";
+import type { SkillKind } from "../model/types";
 
 const kinds: SkillKind[] = ["transform", "review"];
 

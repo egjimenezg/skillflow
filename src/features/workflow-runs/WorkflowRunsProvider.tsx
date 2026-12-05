@@ -1,13 +1,13 @@
 import { createContext, useCallback, useMemo, useReducer, type ReactNode } from "react";
 
 import { commandErrorMessage } from "../../lib/tauri/github";
-import type { PullRequest, RunEvent } from "../../lib/tauri/types";
-import { startWorkflowRun } from "../../lib/tauri/workflowRuns";
+import type { ApplicationEvent, PullRequest, RunEvent } from "../../lib/tauri/types";
+import { startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
 import { pullRequestKey } from "../pull-requests/identity";
-import { executionOrder } from "../workflows/graph";
-import type { PullRequestKey, Workflow } from "../workflows/types";
-import { workflowRunsReducer, type WorkflowRunsAction, type WorkflowRunsState } from "./runsReducer";
-import type { WorkflowRun } from "./types";
+import { executionOrder } from "../workflows/model/graph";
+import type { PullRequestKey, Workflow } from "../workflows/model/types";
+import { checkoutSha, plannedFindings, workflowRunsReducer, type WorkflowRunsAction, type WorkflowRunsState } from "./runsReducer";
+import type { FindingApplication, WorkflowRun } from "./types";
 
 /** The pull request a run works on, and the account whose token fetches it. */
 export type RunTarget = { pullRequest: PullRequest; accountId: number };
@@ -16,6 +16,7 @@ export type WorkflowRunsContextValue = {
   runs: WorkflowRunsState;
   dispatch: (action: WorkflowRunsAction) => void;
   startRun: (target: RunTarget, workflow: Workflow) => void;
+  applyFindings: (pullRequest: PullRequest, run: WorkflowRun) => void;
 };
 
 /** Read it through the hooks in `hooks/`, not directly. */
@@ -40,6 +41,27 @@ function newRun(key: PullRequestKey, workflow: Workflow): WorkflowRun {
     }),
     findings: [],
     reviews: {},
+    application: null,
+    lastPush: null,
+    publishedIn: {},
+  };
+}
+
+function newApplication(findingIds: string[]): FindingApplication {
+  return {
+    id: crypto.randomUUID(),
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    status: "running",
+    statusMessage: "Starting…",
+    findingIds,
+    sessionId: null,
+    activity: [],
+    summary: null,
+    results: {},
+    changes: null,
+    costUsd: null,
+    pushed: null,
   };
 }
 
@@ -71,6 +93,33 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
     ).catch((reason) => progress({ type: "runFinished", error: commandErrorMessage(reason, "The run could not start.") }));
   }, []);
 
-  const value = useMemo(() => ({ runs, dispatch, startRun }), [runs, startRun]);
+  const applyFindings = useCallback((pullRequest: PullRequest, run: WorkflowRun) => {
+    const key = pullRequestKey(pullRequest);
+    const findings = plannedFindings(run, "fix");
+    const application = newApplication(findings.map((finding) => finding.id));
+    const progress = (event: ApplicationEvent) => dispatch({
+      type: "applicationProgressed", pullRequestKey: key, applicationId: application.id, event,
+      receivedAt: new Date().toISOString(),
+    });
+
+    dispatch({ type: "applicationStarted", pullRequestKey: key, runId: run.id, application });
+    startFindingApplication(
+      {
+        applicationId: application.id,
+        repository: pullRequest.repository_full_name,
+        pullNumber: pullRequest.number,
+        baseRef: pullRequest.base.ref,
+        headSha: checkoutSha(run) ?? "",
+        findings: findings.map(({ id, severity, title, explanation, file, line, suggestedChange }) =>
+          ({ id, severity, title, explanation, file, line, suggestedChange })),
+      },
+      progress,
+    ).catch((reason) => progress({
+      type: "finished", status: "failed", summary: commandErrorMessage(reason, "Claude Code could not start."),
+      results: [], changes: null, costUsd: null,
+    }));
+  }, []);
+
+  const value = useMemo(() => ({ runs, dispatch, startRun, applyFindings }), [runs, startRun, applyFindings]);
   return <WorkflowRunsContext.Provider value={value}>{children}</WorkflowRunsContext.Provider>;
 }

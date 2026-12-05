@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::{
-    add_costs, describe_tool_use, finish_step, interpret_line, report_arguments, resolve_command,
+    add_costs, application_arguments, describe_tool_use, finish_step, interpret_line, report_arguments, resolve_command,
     slash_commands_in_init, step_arguments, ResultMessage, StepContext, StepResult, StreamUpdate,
 };
 use crate::runs::{RunStepRequest, SkillKind, StepOutcome};
@@ -68,6 +68,30 @@ fn transform_steps_may_edit_and_have_no_schema() {
     assert!(arguments.windows(2).any(|pair| pair == ["--permission-mode", "acceptEdits"]));
     assert!(arguments.iter().any(|argument| argument.contains("Edit,Write")));
     assert!(!arguments.contains(&"--json-schema".to_string()));
+}
+
+#[test]
+fn an_application_may_edit_stays_isolated_and_reports_through_its_schema() {
+    let arguments = application_arguments("Address these findings", &context(), "{\"type\":\"object\"}".into());
+    let value_after = |flag: &str| {
+        arguments.iter().position(|argument| argument == flag).map(|index| arguments[index + 1].as_str())
+    };
+
+    assert_eq!(
+        (
+            &arguments[..2],
+            value_after("--permission-mode"),
+            value_after("--setting-sources"),
+            value_after("--json-schema"),
+        ),
+        (
+            &["-p".to_string(), "Address these findings".to_string()][..],
+            Some("acceptEdits"),
+            Some("user"),
+            Some("{\"type\":\"object\"}"),
+        )
+    );
+    assert!(value_after("--append-system-prompt").unwrap().contains("Don't commit, push or open pull requests."));
 }
 
 #[test]

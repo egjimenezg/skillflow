@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 
 import type { Skill } from "../../../lib/tauri/types";
-import { emptyWorkflow, type SequenceDirection } from "../graph";
-import { inferSkillKind } from "../skillKind";
-import type { CanvasPosition, PullRequestKey, SkillKind, Workflow } from "../types";
-import type { WorkflowChange } from "../workflowsReducer";
+import { emptyWorkflow, type SequenceDirection } from "../model/graph";
+import { inferSkillKind } from "../model/skillKind";
+import type { CanvasPosition, PullRequestKey, SkillKind, Workflow } from "../model/types";
+import type { WorkflowChange } from "../model/workflowsReducer";
 import { useWorkflowsContext } from "./useWorkflowsContext";
 
 /** One pull request's workflow and the edits that can be made to it. */

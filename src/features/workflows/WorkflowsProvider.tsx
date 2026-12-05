@@ -1,7 +1,7 @@
 import { createContext, useCallback, useMemo, useReducer, type ReactNode } from "react";
 
-import type { PullRequestKey } from "./types";
-import { workflowsReducer, type WorkflowChange, type WorkflowsState } from "./workflowsReducer";
+import type { PullRequestKey } from "./model/types";
+import { workflowsReducer, type WorkflowChange, type WorkflowsState } from "./model/workflowsReducer";
 
 export type WorkflowsContextValue = {
   workflows: WorkflowsState;

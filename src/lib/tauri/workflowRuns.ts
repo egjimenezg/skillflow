@@ -1,6 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-import type { RunEvent, RunRequest } from "./types";
+import type {
+  ApplicationEvent, ApplyRequest, DraftRequest, PublishedReview, PushedCommit, PushRequest, ReviewDraft, RunEvent,
+  RunRequest,
+} from "./types";
 
 /**
  * Starts a workflow run in Rust. Resolves once the run is under way; its
@@ -14,7 +17,56 @@ export async function startWorkflowRun(request: RunRequest, onEvent: (event: Run
   return invoke("start_workflow_run", { request, onEvent: channel });
 }
 
-/** Interrupts the run's current step. The run still ends with `runFinished`. */
+/**
+ * Has Claude Code address accepted findings in the run's checkout. The edits
+ * stay local. Resolves once it is under way; progress arrives through
+ * `onEvent`, ending with a `finished` event. Rejects only when it can't start
+ * (invalid request, or Claude Code already working on the pull request).
+ */
+export async function startFindingApplication(
+  request: ApplyRequest,
+  onEvent: (event: ApplicationEvent) => void,
+): Promise<void> {
+  const channel = new Channel<ApplicationEvent>();
+  channel.onmessage = onEvent;
+  return invoke("start_finding_application", { request, onEvent: channel });
+}
+
+/**
+ * Places findings for a review: inline where the pull request's diff allows
+ * it, in the summary otherwise. Sends nothing to GitHub.
+ * @throws When the pull request was never checked out, or git fails.
+ */
+export async function draftFindingsReview(request: DraftRequest): Promise<ReviewDraft> {
+  return invoke("draft_findings_review", { request });
+}
+
+/**
+ * Posts the draft, as it is, as a "Comment" review through the GitHub CLI's login.
+ * @throws With GitHub's or `gh`'s explanation when the review is refused.
+ */
+export async function publishFindingsReview(
+  repository: string,
+  pullNumber: number,
+  draft: ReviewDraft,
+): Promise<PublishedReview> {
+  return invoke("publish_findings_review", { request: { repository, pullNumber, draft } });
+}
+
+/**
+ * Commits the checkout's changes and pushes them, unforced, to the pull
+ * request's branch through the GitHub CLI's login.
+ * @throws With git's explanation when the push is refused; the commit is then
+ * undone, so the changes are uncommitted again.
+ */
+export async function pushCheckout(request: PushRequest): Promise<PushedCommit> {
+  return invoke("push_checkout", { request });
+}
+
+/**
+ * Interrupts a run's current step or a finding application, by its id. Either
+ * still ends with its final event.
+ */
 export async function cancelWorkflowRun(runId: string): Promise<void> {
   return invoke("cancel_workflow_run", { runId });
 }

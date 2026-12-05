@@ -9,9 +9,9 @@ import { totalCostUsd } from "../workflow-runs/runsReducer";
 import { formatCost } from "../workflow-runs/StepDetails";
 import type { RunStep, WorkflowRun } from "../workflow-runs/types";
 import { useWorkflowRun } from "../workflow-runs/hooks/useWorkflowRun";
-import { nodeCount } from "../workflows/graph";
-import { SkillAssignment } from "../workflows/SkillAssignment";
-import { WorkflowEditor } from "../workflows/WorkflowEditor";
+import { nodeCount } from "../workflows/model/graph";
+import { SkillAssignment } from "../workflows/components/SkillAssignment";
+import { WorkflowEditor } from "../workflows/components/WorkflowEditor";
 import { useWorkflow } from "../workflows/hooks/useWorkflow";
 import { pullRequestKey } from "./identity";
 
@@ -26,7 +26,9 @@ export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
 }) {
   const key = pullRequestKey(pullRequest);
   const { workflow, ...workflowActions } = useWorkflow(key);
-  const { run, running, start, cancel, decide, setAddressInNextUpdate } = useWorkflowRun(key);
+  const {
+    run, running, applying, start, applyQueued, cancel, decide, planFinding, recordPublished, recordPush,
+  } = useWorkflowRun(key);
   const [tab, setTab] = useState<Tab>("skills");
 
   const stepsByNode = useMemo(
@@ -63,7 +65,17 @@ export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
           {running && run ? (
             <button className="select-all-button" onClick={() => cancel(run.id)} type="button">Cancel run</button>
           ) : (
-            <button className="load-button" disabled={!skillCount} onClick={startRun} title="Runs each skill with Claude Code in a checkout of this pull request." type="button">
+            <button
+              className="load-button"
+              disabled={!skillCount || applying}
+              onClick={startRun}
+              title={applying
+                ? "Wait for Claude Code to finish applying findings."
+                : run?.application?.changes && !run.application.pushed
+                  ? "Runs each skill again in a fresh checkout. This discards the local changes from applying findings, which aren't pushed."
+                  : "Runs each skill with Claude Code in a checkout of this pull request."}
+              type="button"
+            >
               <PlayIcon />Run workflow
             </button>
           )}
@@ -83,7 +95,18 @@ export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
       {tab === "skills" && <SkillAssignment actions={workflowActions} onOpenGraph={() => setTab("workflow")} workflow={workflow} />}
       {tab === "workflow" && <WorkflowEditor actions={workflowActions} stepsByNode={stepsByNode} workflow={workflow} />}
       {tab === "findings" && (run ? (
-        <FindingsReview onDecide={decide} onSchedule={setAddressInNextUpdate} run={run} running={running} />
+        <FindingsReview
+          applying={applying}
+          onApply={() => applyQueued(pullRequest, run)}
+          onCancelApply={cancel}
+          onDecide={decide}
+          onPlan={planFinding}
+          onPublished={(review) => recordPublished(run.id, review)}
+          onPushed={(commit) => recordPush(run.id, commit)}
+          pullRequest={pullRequest}
+          run={run}
+          running={running}
+        />
       ) : (
         <div className="panel"><div className="no-repositories">
           <h3>No findings yet</h3>

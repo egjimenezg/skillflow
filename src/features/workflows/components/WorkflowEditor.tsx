@@ -17,17 +17,17 @@ import {
 } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { StepDetails } from "../workflow-runs/StepDetails";
-import type { RunStep, StepStatus } from "../workflow-runs/types";
-import { useSharedSkillInventory } from "../skills/hooks/useSharedSkillInventory";
-import { checkConnection, executionStages, predecessorsOf, successorsOf, type ConnectionCheck } from "./graph";
+import { StepDetails } from "../../workflow-runs/StepDetails";
+import type { RunStep, StepStatus } from "../../workflow-runs/types";
+import { useSharedSkillInventory } from "../../skills/hooks/useSharedSkillInventory";
+import { checkConnection, executionStages, predecessorsOf, successorsOf, type ConnectionCheck } from "../model/graph";
 import { toFlowEdges, toFlowNodes, type FlowContext, type SkillFlowNode } from "./flowAdapter";
 import { SkillKindToggle } from "./SkillKindToggle";
 import { SkillNode } from "./SkillNode";
 import { SkillPicker } from "./SkillPicker";
-import type { Workflow } from "./types";
-import { useMissingSkillNodes } from "./hooks/useMissingSkillNodes";
-import type { WorkflowActions } from "./hooks/useWorkflow";
+import type { Workflow } from "../model/types";
+import { useMissingSkillNodes } from "../hooks/useMissingSkillNodes";
+import type { WorkflowActions } from "../hooks/useWorkflow";
 
 const nodeTypes = { skill: SkillNode };
 const NOTICE_DURATION_MS = 3500;

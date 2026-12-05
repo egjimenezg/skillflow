@@ -13,6 +13,8 @@ use tokio::process::Command;
 use crate::environment::Tools;
 use crate::github::with_detail;
 
+const MAX_DIFF_BYTES: usize = 400_000;
+
 /// The git configuration a fetch runs with, as `GIT_CONFIG_*` pairs.
 ///
 /// Code is always fetched with the GitHub CLI's login (`credential_helper` is
@@ -72,7 +74,7 @@ pub async fn prepare(
     base_ref: &str,
 ) -> Result<Checkout, String> {
     let paths = layout(data_dir, repository, pull_number);
-    let git = Git { tools, credential_helper };
+    let git = Git { tools };
 
     if !paths.repository.join("HEAD").exists() {
         create_parent(&paths.repository)?;
@@ -86,7 +88,7 @@ pub async fn prepare(
     }
 
     let [head_refspec, base_refspec] = fetch_refspecs(pull_number, base_ref);
-    git.fetch(&paths.repository, repository, &[&head_refspec, &base_refspec])
+    git.fetch(&paths.repository, credential_helper, repository, &[&head_refspec, &base_refspec])
         .await?;
 
     // Many review skills diff against the remote's default branch.
@@ -106,6 +108,114 @@ pub async fn prepare(
 
     let head_sha = git.run(Some(&paths.worktree), &["rev-parse", "HEAD"]).await?;
     Ok(Checkout { path: paths.worktree, head_sha })
+}
+
+/// The commit a pull request's worktree has checked out.
+pub async fn head_sha(tools: &Tools, worktree: &Path) -> Result<String, String> {
+    Git { tools }.run(Some(worktree), &["rev-parse", "HEAD"]).await
+}
+
+/// Everything changed in the worktree since the pull request's head commit,
+/// as a unified diff: transform steps' edits and applied findings alike.
+/// New files are marked intent-to-add first, so they appear in the diff too.
+pub async fn local_changes(tools: &Tools, worktree: &Path) -> Result<String, String> {
+    let git = Git { tools };
+    git.run(Some(worktree), &["add", "--all", "--intent-to-add"]).await?;
+    let diff = git
+        .run(Some(worktree), &["diff", "--no-color", "--no-ext-diff", "HEAD"])
+        .await?;
+    Ok(truncate_diff(diff))
+}
+
+/// Keeps a huge diff from flooding the webview; the worktree still has it all.
+fn truncate_diff(diff: String) -> String {
+    if diff.len() <= MAX_DIFF_BYTES {
+        return diff;
+    }
+    let end = (0..=MAX_DIFF_BYTES).rev().find(|index| diff.is_char_boundary(*index)).unwrap_or(0);
+    let cut = diff[..end].rfind('\n').unwrap_or(end);
+    format!("{}\n… The diff is longer than this; open the checkout to see the rest.", &diff[..cut])
+}
+
+/// The pull request's diff as GitHub shows it: from where the head branched
+/// off the base to `head_sha`. Read from the bare repository, so it doesn't
+/// depend on the worktree or its local edits.
+pub async fn pull_request_diff(
+    tools: &Tools,
+    data_dir: &Path,
+    repository: &str,
+    base_ref: &str,
+    head_sha: &str,
+) -> Result<String, String> {
+    let bare = layout(data_dir, repository, 0).repository;
+    if !bare.join("HEAD").exists() {
+        return Err("This pull request hasn't been checked out yet. Run the workflow first.".into());
+    }
+    Git { tools }
+        .run(
+            Some(&bare),
+            &["diff", "--no-color", "--no-ext-diff", "--unified=3", &format!("refs/remotes/origin/{base_ref}...{head_sha}")],
+        )
+        .await
+}
+
+/// Where a push goes: the pull request's branch, in the repository it lives in.
+pub struct PushTarget<'a> {
+    /// `https://github.com/{repository}.git`; a local path in tests.
+    pub url: String,
+    pub repository: &'a str,
+    pub branch: &'a str,
+}
+
+/// Commits everything in the worktree and pushes it to the pull request's
+/// branch, without forcing. Returns the new commit.
+///
+/// If the push fails, the commit is undone so the edits are uncommitted
+/// again, just as before, and git's own explanation is returned.
+pub async fn commit_and_push(
+    tools: &Tools,
+    worktree: &Path,
+    credential_helper: &str,
+    target: &PushTarget<'_>,
+    message: &str,
+) -> Result<String, String> {
+    let git = Git { tools };
+    git.run(Some(worktree), &["add", "--all"]).await?;
+    let staged = git.run(Some(worktree), &["diff", "--cached", "--name-only"]).await?;
+    if staged.is_empty() {
+        return Err("The checkout has no changes to push.".into());
+    }
+    git.run(Some(worktree), &["commit", "--quiet", "--no-verify", "--message", message]).await?;
+    let commit = git.run(Some(worktree), &["rev-parse", "HEAD"]).await?;
+
+    let refspec = format!("HEAD:refs/heads/{}", target.branch);
+    if let Err(stderr) = git.push(worktree, credential_helper, &target.url, &refspec).await {
+        let undone = git.run(Some(worktree), &["reset", "--quiet", "--soft", "HEAD~1"]).await;
+        let state = match undone {
+            Ok(_) => "Nothing was pushed, and the changes are uncommitted again.",
+            Err(_) => "Nothing was pushed, but the local commit couldn't be undone.",
+        };
+        return Err(push_error(target.repository, target.branch, state, &stderr));
+    }
+    Ok(commit)
+}
+
+/// Names the usual cause of a refused push, followed by git's own words.
+pub fn push_error(head_repository: &str, head_ref: &str, state: &str, stderr: &str) -> String {
+    let summary = if stderr.contains("non-fast-forward") || stderr.contains("fetch first") || stderr.contains("[rejected]") {
+        format!("{head_ref} has new commits on GitHub, so the push was refused. {state} Run the workflow again to start from the latest commit.")
+    } else if ["403", "Permission", "denied", "Repository not found", "Authentication failed", "could not read Username"]
+        .iter()
+        .any(|signal| stderr.contains(signal))
+    {
+        format!(
+            "GitHub refused to let the GitHub CLI's login push to {head_repository}. {state} It needs the repo scope and \
+             write access to that repository (for a fork, the author must allow edits from maintainers)."
+        )
+    } else {
+        format!("The push to {head_ref} failed. {state}")
+    };
+    with_detail(summary, "git", Some(&reported_lines(stderr)))
 }
 
 /// Drops the previous run's worktree, including any edits its skills made.
@@ -139,7 +249,6 @@ fn display(path: &Path) -> String {
 
 struct Git<'a> {
     tools: &'a Tools,
-    credential_helper: &'a str,
 }
 
 impl Git<'_> {
@@ -175,9 +284,15 @@ impl Git<'_> {
     /// Fetches with the GitHub CLI's login. The helper is set through
     /// environment variables, never the command line or a config file on
     /// disk, and only for requests to github.com.
-    async fn fetch(&self, directory: &Path, repository: &str, refspecs: &[&str]) -> Result<(), String> {
+    async fn fetch(
+        &self,
+        directory: &Path,
+        credential_helper: &str,
+        repository: &str,
+        refspecs: &[&str],
+    ) -> Result<(), String> {
         let mut command = self.command(Some(directory));
-        let config = fetch_config(self.credential_helper);
+        let config = fetch_config(credential_helper);
         command.env("GIT_CONFIG_COUNT", config.len().to_string());
         for (index, (key, value)) in config.into_iter().enumerate() {
             command.env(format!("GIT_CONFIG_KEY_{index}"), key).env(format!("GIT_CONFIG_VALUE_{index}"), value);
@@ -192,6 +307,29 @@ impl Git<'_> {
             Ok(())
         } else {
             Err(fetch_error(repository, &String::from_utf8_lossy(&output.stderr)))
+        }
+    }
+}
+
+impl Git<'_> {
+    /// Pushes with the GitHub CLI's login, set up as for `fetch`. Returns
+    /// git's stderr when the push fails.
+    async fn push(&self, worktree: &Path, credential_helper: &str, destination: &str, refspec: &str) -> Result<(), String> {
+        let mut command = self.command(Some(worktree));
+        let config = fetch_config(credential_helper);
+        command.env("GIT_CONFIG_COUNT", config.len().to_string());
+        for (index, (key, value)) in config.into_iter().enumerate() {
+            command.env(format!("GIT_CONFIG_KEY_{index}"), key).env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
+        let output = command
+            .args(["push", "--quiet", "--no-verify", destination, refspec])
+            .output()
+            .await
+            .map_err(|error| format!("Could not run git: {error}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).into_owned())
         }
     }
 }

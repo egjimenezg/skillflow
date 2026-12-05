@@ -18,7 +18,7 @@ import { acceptsWorkflow, pullRequestKey } from "./features/pull-requests/identi
 import { PullRequestWorkspace } from "./features/pull-requests/PullRequestWorkspace";
 import { filterRepositories } from "./features/repositories/filters";
 import { SkillInventory } from "./features/skills/SkillInventory";
-import { emptyWorkflow, nodeCount } from "./features/workflows/graph";
+import { emptyWorkflow, nodeCount } from "./features/workflows/model/graph";
 import { useWorkflows } from "./features/workflows/hooks/useWorkflows";
 import { relativeDate } from "./lib/date";
 import {

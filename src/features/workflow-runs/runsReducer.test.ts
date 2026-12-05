@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { PullRequestKey } from "../workflows/types";
-import { ACTIVITY_LIMIT, workflowRunsReducer, type WorkflowRunsState } from "./runsReducer";
-import type { Finding, RunEvent, RunStep, WorkflowRun } from "./types";
+import type { PullRequestKey } from "../workflows/model/types";
+import {
+  ACTIVITY_LIMIT, checkoutSha, plannedFindings, totalCostUsd, workflowRunsReducer, type WorkflowRunsState,
+} from "./runsReducer";
+import type { ApplicationEvent, Finding, FindingApplication, RunEvent, RunStep, WorkflowRun } from "./types";
 
 const pullRequestKey: PullRequestKey = "octo/app#7";
 
@@ -42,6 +44,9 @@ function stateWithRun(overrides: Partial<WorkflowRun> = {}): WorkflowRunsState {
       steps: [step("review", { skillName: "code-review", status: "running" })],
       findings: [],
       reviews: {},
+      application: null,
+      lastPush: null,
+      publishedIn: {},
       ...overrides,
     },
   };
@@ -49,6 +54,31 @@ function stateWithRun(overrides: Partial<WorkflowRun> = {}): WorkflowRunsState {
 
 function progress(state: WorkflowRunsState, event: RunEvent, runId = "run-1") {
   return workflowRunsReducer(state, { type: "runProgressed", pullRequestKey, runId, event, receivedAt });
+}
+
+const secondFinding: Finding = { ...finding, id: "run-1:review:1", title: "Unused import", line: 9 };
+
+function application(overrides: Partial<FindingApplication> = {}): FindingApplication {
+  return {
+    id: "apply-1", startedAt: receivedAt, finishedAt: null, status: "running", statusMessage: "Starting…",
+    findingIds: [finding.id, secondFinding.id], sessionId: null, activity: [], summary: null, results: {},
+    changes: null, costUsd: null, pushed: null, ...overrides,
+  };
+}
+
+/** A finished run with two findings, both accepted and queued, being applied. */
+function stateBeingApplied(): WorkflowRunsState {
+  const toFix = { decision: "accepted", plan: "fix" } as const;
+  return stateWithRun({
+    finishedAt: receivedAt,
+    findings: [finding, secondFinding],
+    reviews: { [finding.id]: toFix, [secondFinding.id]: toFix },
+    application: application(),
+  });
+}
+
+function applicationProgress(state: WorkflowRunsState, event: ApplicationEvent, applicationId = "apply-1") {
+  return workflowRunsReducer(state, { type: "applicationProgressed", pullRequestKey, applicationId, event, receivedAt });
 }
 
 function reviewOf(state: WorkflowRunsState) {
@@ -68,7 +98,7 @@ describe("workflowRunsReducer", () => {
     }).toEqual({
       step: step("review", { skillName: "code-review", status: "succeeded", summary: "1 finding", costUsd: 0.2 }),
       findings: [finding],
-      review: { decision: "pending", addressInNextUpdate: false },
+      review: { decision: "pending", plan: "later" },
     });
   });
 
@@ -119,35 +149,118 @@ describe("workflowRunsReducer", () => {
       type: "findingsDecided", pullRequestKey, findingIds: [finding.id], decision: "accepted",
     });
 
-    expect(reviewOf(state)).toEqual({ decision: "accepted", addressInNextUpdate: true });
+    expect(reviewOf(state)).toEqual({ decision: "accepted", plan: "fix" });
   });
 
-  it("keeps a deferred finding accepted", () => {
+  it("keeps a finding planned for later accepted", () => {
     let state = workflowRunsReducer(stateWithRun({ findings: [finding] }), {
       type: "findingsDecided", pullRequestKey, findingIds: [finding.id], decision: "accepted",
     });
     state = workflowRunsReducer(state, {
-      type: "findingScheduled", pullRequestKey, findingId: finding.id, addressInNextUpdate: false,
+      type: "findingPlanned", pullRequestKey, findingId: finding.id, plan: "later",
     });
 
-    expect(reviewOf(state)).toEqual({ decision: "accepted", addressInNextUpdate: false });
+    expect(reviewOf(state)).toEqual({ decision: "accepted", plan: "later" });
   });
 
-  it("does not schedule a finding that is not accepted", () => {
+  it("does not plan a finding that is not accepted", () => {
     const state = workflowRunsReducer(
-      stateWithRun({ findings: [finding], reviews: { [finding.id]: { decision: "rejected", addressInNextUpdate: false } } }),
-      { type: "findingScheduled", pullRequestKey, findingId: finding.id, addressInNextUpdate: true },
+      stateWithRun({ findings: [finding], reviews: { [finding.id]: { decision: "rejected", plan: "later" } } }),
+      { type: "findingPlanned", pullRequestKey, findingId: finding.id, plan: "comment" },
     );
 
-    expect(reviewOf(state)).toEqual({ decision: "rejected", addressInNextUpdate: false });
+    expect(reviewOf(state)).toEqual({ decision: "rejected", plan: "later" });
   });
 
-  it("unschedules a finding when it is rejected", () => {
+  it("drops a finding's plan when it is rejected", () => {
     const state = workflowRunsReducer(
-      stateWithRun({ findings: [finding], reviews: { [finding.id]: { decision: "accepted", addressInNextUpdate: true } } }),
+      stateWithRun({ findings: [finding], reviews: { [finding.id]: { decision: "accepted", plan: "comment" } } }),
       { type: "findingsDecided", pullRequestKey, findingIds: [finding.id], decision: "rejected" },
     );
 
-    expect(reviewOf(state)).toEqual({ decision: "rejected", addressInNextUpdate: false });
+    expect(reviewOf(state)).toEqual({ decision: "rejected", plan: "later" });
+  });
+
+  it("marks published findings and takes them out of the comment plan", () => {
+    const state = workflowRunsReducer(
+      stateWithRun({
+        findings: [finding, secondFinding],
+        reviews: { [finding.id]: { decision: "accepted", plan: "comment" }, [secondFinding.id]: { decision: "accepted", plan: "comment" } },
+      }),
+      { type: "findingsPublished", pullRequestKey, runId: "run-1", findingIds: [finding.id], url: "https://github.com/octo/app/pull/7#pullrequestreview-1" },
+    );
+    const run = state[pullRequestKey]!;
+
+    expect({ publishedIn: run.publishedIn, toComment: plannedFindings(run, "comment").map((each) => each.id) }).toEqual({
+      publishedIn: { [finding.id]: "https://github.com/octo/app/pull/7#pullrequestreview-1" },
+      toComment: [secondFinding.id],
+    });
+  });
+
+  it("moves the checkout to a pushed commit", () => {
+    const commit = { commitSha: "b".repeat(40), url: "https://github.com/octo/app/commit/bbb" };
+    const state = workflowRunsReducer(
+      { [pullRequestKey]: { ...stateBeingApplied()[pullRequestKey]!, headSha: "a".repeat(40) } },
+      { type: "checkoutPushed", pullRequestKey, runId: "run-1", commit },
+    );
+    const run = state[pullRequestKey]!;
+
+    expect({ checkout: checkoutSha(run), pushed: run.application?.pushed, reviewedOn: run.headSha }).toEqual({
+      checkout: "b".repeat(40),
+      pushed: commit,
+      reviewedOn: "a".repeat(40),
+    });
+  });
+
+  it("takes addressed findings out of the fix plan and keeps the rest planned", () => {
+    const state = applicationProgress(stateBeingApplied(), {
+      type: "finished",
+      status: "succeeded",
+      summary: "Addressed 1 of 2 findings.",
+      results: [
+        { findingId: finding.id, addressed: true, note: "Fixed the bound." },
+        { findingId: secondFinding.id, addressed: false, note: "Still used in tests." },
+      ],
+      changes: "diff --git a/src/loop.ts b/src/loop.ts",
+      costUsd: 0.4,
+    });
+    const run = state[pullRequestKey]!;
+
+    expect({
+      status: run.application?.status,
+      finishedAt: run.application?.finishedAt,
+      changes: run.application?.changes,
+      reviews: run.reviews,
+      toFix: plannedFindings(run, "fix").map((each) => each.id),
+      cost: totalCostUsd(run),
+    }).toEqual({
+      status: "succeeded",
+      finishedAt: receivedAt,
+      changes: "diff --git a/src/loop.ts b/src/loop.ts",
+      reviews: {
+        [finding.id]: { decision: "accepted", plan: "later" },
+        [secondFinding.id]: { decision: "accepted", plan: "fix" },
+      },
+      toFix: [secondFinding.id],
+      cost: 0.4,
+    });
+  });
+
+  it("ignores events from an application that has been replaced", () => {
+    const state = stateBeingApplied();
+
+    const next = applicationProgress(state, { type: "activity", text: "Edit src/loop.ts" }, "an-older-application");
+
+    expect(next).toBe(state);
+  });
+
+  it("keeps an application's session and latest activity", () => {
+    let state = applicationProgress(stateBeingApplied(), { type: "session", sessionId: "s-9" });
+    state = applicationProgress(state, { type: "activity", text: "Edit src/loop.ts" });
+
+    expect({
+      sessionId: state[pullRequestKey]?.application?.sessionId,
+      activity: state[pullRequestKey]?.application?.activity,
+    }).toEqual({ sessionId: "s-9", activity: ["Edit src/loop.ts"] });
   });
 });

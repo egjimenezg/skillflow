@@ -1,8 +1,8 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 
-import type { StepStatus } from "../workflow-runs/types";
+import type { StepStatus } from "../../workflow-runs/types";
 import type { SkillFlowNode } from "./flowAdapter";
-import { skillKindLabels } from "./skillKind";
+import { skillKindLabels } from "../model/skillKind";
 
 const statusLabels: Record<StepStatus, string> = {
   waiting: "Waiting",

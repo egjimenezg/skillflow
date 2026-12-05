@@ -61,7 +61,7 @@ fn allows_one_run_per_pull_request_at_a_time() {
 
     assert_eq!(
         runs.register("run-2", "octo/app#7").err(),
-        Some("A run is already in progress for this pull request.".to_string())
+        Some("Claude Code is already working on this pull request. Wait for it to finish, or cancel it.".to_string())
     );
     assert!(runs.register("run-3", "octo/app#8").is_ok());
 

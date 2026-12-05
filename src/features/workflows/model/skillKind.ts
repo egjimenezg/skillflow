@@ -1,4 +1,4 @@
-import type { Skill } from "../../lib/tauri/types";
+import type { Skill } from "../../../lib/tauri/types";
 import type { SkillKind } from "./types";
 
 const REVIEW_NAME = /review|audit|lint/i;

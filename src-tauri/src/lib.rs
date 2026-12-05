@@ -170,7 +170,11 @@ pub fn run() {
             read_skill_inventory,
             list_pull_requests,
             runs::start_workflow_run,
-            runs::cancel_workflow_run
+            runs::cancel_workflow_run,
+            runs::start_finding_application,
+            runs::draft_findings_review,
+            runs::publish_findings_review,
+            runs::push_checkout,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

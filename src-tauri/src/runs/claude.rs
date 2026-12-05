@@ -143,6 +143,28 @@ const REPORT_PROMPT: &str = "Report every finding from your review above through
      as you found them, with file paths relative to the repository root. Report an empty list if there were none.";
 
 fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
+    let mut arguments = session_arguments(prompt, step_instructions(kind, context));
+    match kind {
+        SkillKind::Review => {
+            arguments.extend(read_only_arguments());
+            arguments.extend(["--json-schema".into(), report_schema()]);
+        }
+        SkillKind::Transform => arguments.extend(editing_arguments()),
+    }
+    arguments
+}
+
+/// A session that edits files to address accepted findings, then reports on
+/// each one through `results_schema`.
+pub fn application_arguments(prompt: &str, context: &StepContext, results_schema: String) -> Vec<String> {
+    let mut arguments = session_arguments(prompt, application_instructions(context));
+    arguments.extend(editing_arguments());
+    arguments.extend(["--json-schema".into(), results_schema]);
+    arguments
+}
+
+/// What every unattended turn runs with, whatever it is allowed to do.
+fn session_arguments(prompt: &str, instructions: String) -> Vec<String> {
     let mut arguments: Vec<String> = vec![
         "-p".into(),
         prompt.into(),
@@ -150,7 +172,7 @@ fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<S
         "stream-json".into(),
         "--verbose".into(),
         "--append-system-prompt".into(),
-        step_instructions(kind, context),
+        instructions,
         "--max-budget-usd".into(),
         STEP_BUDGET_USD.into(),
         // Nobody can approve anything mid-run; deny instead of waiting.
@@ -158,23 +180,15 @@ fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<S
         "none".into(),
     ];
     arguments.extend(ISOLATION_ARGUMENTS.map(String::from));
-    match kind {
-        SkillKind::Review => arguments.extend([
-            "--permission-mode".into(),
-            "dontAsk".into(),
-            "--allowedTools".into(),
-            READ_ONLY_TOOLS.into(),
-            "--json-schema".into(),
-            report_schema(),
-        ]),
-        SkillKind::Transform => arguments.extend([
-            "--permission-mode".into(),
-            "acceptEdits".into(),
-            "--allowedTools".into(),
-            EDITING_TOOLS.into(),
-        ]),
-    }
     arguments
+}
+
+fn read_only_arguments() -> [String; 4] {
+    ["--permission-mode".into(), "dontAsk".into(), "--allowedTools".into(), READ_ONLY_TOOLS.into()]
+}
+
+fn editing_arguments() -> [String; 4] {
+    ["--permission-mode".into(), "acceptEdits".into(), "--allowedTools".into(), EDITING_TOOLS.into()]
 }
 
 fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
@@ -195,6 +209,19 @@ fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
         }
     };
     format!("{setting} {task}")
+}
+
+fn application_instructions(context: &StepContext) -> String {
+    format!(
+        "Skillflow is applying review findings that the user accepted on GitHub pull request {}#{}. \
+         The working directory is a local checkout of the pull request's head commit; the pull request's changes are \
+         `git diff origin/{}...HEAD`, and uncommitted edits may already be there from earlier steps: keep them. \
+         Nobody can answer questions or approve actions during this run. \
+         Address only the listed findings, with the smallest change that fixes each, and make no unrelated changes. \
+         If a finding is wrong, or can't be addressed safely, leave it and say why. \
+         Edit files in place. Don't commit, push or open pull requests.",
+        context.repository, context.pull_number, context.base_ref
+    )
 }
 
 /// Reads one `stream-json` line. Lines that aren't JSON or carry nothing the
@@ -312,7 +339,7 @@ pub fn finish_step(
     }
 }
 
-fn failure_summary(result: &ResultMessage) -> String {
+pub fn failure_summary(result: &ResultMessage) -> String {
     match result.subtype.as_str() {
         "error_max_budget_usd" => format!("Stopped at the step's ${STEP_BUDGET_USD} budget."),
         "error_max_turns" => "Stopped after reaching the turn limit.".into(),
@@ -356,11 +383,11 @@ pub async fn run_step(
 }
 
 /// One `claude -p` process: a single turn of a step's session.
-struct Turn {
-    result: Option<ResultMessage>,
-    session_id: Option<String>,
-    cancelled: bool,
-    stderr: String,
+pub struct Turn {
+    pub result: Option<ResultMessage>,
+    pub session_id: Option<String>,
+    pub cancelled: bool,
+    pub stderr: String,
 }
 
 impl Turn {
@@ -381,7 +408,7 @@ fn add_costs(earlier: &Option<ResultMessage>, later: Option<ResultMessage>) -> O
     })
 }
 
-async fn run_turn(
+pub async fn run_turn(
     tools: &Tools,
     worktree: &Path,
     arguments: Vec<String>,
@@ -493,7 +520,7 @@ async fn read_tail(mut stream: impl AsyncRead + Unpin) -> String {
     text[start..].to_string()
 }
 
-fn last_line(text: &str) -> Option<&str> {
+pub fn last_line(text: &str) -> Option<&str> {
     text.lines().rev().map(str::trim).find(|line| !line.is_empty())
 }
 

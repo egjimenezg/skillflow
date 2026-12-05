@@ -1,35 +1,43 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useMemo, useState } from "react";
 
-import { pendingReview } from "./runsReducer";
-import type { Finding, FindingDecision, FindingReview, FindingSeverity, WorkflowRun } from "./types";
+import type { PublishedReview, PullRequest, PushedCommit } from "../../lib/tauri/types";
+import { ApplicationDetails } from "./ApplicationDetails";
+import { DiffView } from "./DiffView";
+import { PublishReviewDialog } from "./PublishReviewDialog";
+import { checkoutSha, pendingReview, plannedFindings } from "./runsReducer";
+import type {
+  Finding, FindingDecision, FindingPlan, FindingResult, FindingReview, FindingSeverity, WorkflowRun,
+} from "./types";
 
-type DecisionFilter = "all" | FindingDecision | "queued";
+type DecisionFilter = "all" | "pending" | "fix" | "comment" | "later" | "rejected";
 
 const decisionFilters: { value: DecisionFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "pending", label: "To review" },
-  { value: "accepted", label: "Accepted" },
-  { value: "queued", label: "Next update" },
+  { value: "fix", label: "To fix" },
+  { value: "comment", label: "To comment" },
+  { value: "later", label: "Later" },
   { value: "rejected", label: "Rejected" },
+];
+
+const planOptions: { value: FindingPlan; label: string; hint: string }[] = [
+  { value: "fix", label: "Fix with Claude", hint: "Claude Code edits the checkout to address it." },
+  { value: "comment", label: "Comment for author", hint: "Published on the pull request for its author to address." },
+  { value: "later", label: "Later", hint: "Kept accepted, with nothing planned yet." },
 ];
 
 const severityOrder: FindingSeverity[] = ["important", "minor", "nit"];
 
 const severityLabels: Record<FindingSeverity, string> = { important: "Important", minor: "Minor", nit: "Nit" };
 
-function matchesDecisionFilter(review: FindingReview, filter: DecisionFilter) {
-  if (filter === "all") return true;
-  if (filter === "queued") return review.addressInNextUpdate;
-  return review.decision === filter;
+function filterOf(review: FindingReview): Exclude<DecisionFilter, "all"> {
+  return review.decision === "accepted" ? review.plan : review.decision;
 }
 
 function triageCounts(findings: Finding[], reviews: Record<string, FindingReview>) {
-  const counts: Record<DecisionFilter, number> = { all: findings.length, pending: 0, accepted: 0, rejected: 0, queued: 0 };
-  for (const finding of findings) {
-    const review = reviews[finding.id] ?? pendingReview;
-    counts[review.decision] += 1;
-    if (review.addressInNextUpdate) counts.queued += 1;
-  }
+  const counts: Record<DecisionFilter, number> = { all: findings.length, pending: 0, fix: 0, comment: 0, later: 0, rejected: 0 };
+  for (const finding of findings) counts[filterOf(reviews[finding.id] ?? pendingReview)] += 1;
   return counts;
 }
 
@@ -47,22 +55,23 @@ function groupBySkill(findings: Finding[]) {
   return [...groups.entries()];
 }
 
-function DiffView({ diff }: { diff: string }) {
-  return (
-    <pre className="diff-view">
-      {diff.split("\n").map((line, index) => {
-        const kind = line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : "context";
-        return <span className={`diff-line ${kind}`} key={index}>{line}{"\n"}</span>;
-      })}
-    </pre>
-  );
+/** The chip a finding shows in the list: what happened to it, or what is planned. */
+function chipFor(review: FindingReview, result: FindingResult | undefined, published: boolean) {
+  if (review.decision === "pending") return { className: "pending", label: "To review" };
+  if (review.decision === "rejected") return { className: "rejected", label: "Rejected" };
+  if (published) return { className: "published", label: "Commented" };
+  if (result?.addressed) return { className: "addressed", label: "Addressed" };
+  const labels: Record<FindingPlan, string> = { fix: "To fix", comment: "To comment", later: "Later" };
+  return { className: `accepted plan-${review.plan}`, label: labels[review.plan] };
 }
 
-function FindingDetail({ finding, review, onDecide, onSchedule }: {
+function FindingDetail({ finding, review, result, publishedIn, onDecide, onPlan }: {
   finding: Finding;
   review: FindingReview;
+  result: FindingResult | undefined;
+  publishedIn: string | undefined;
   onDecide: (decision: FindingDecision) => void;
-  onSchedule: (addressInNextUpdate: boolean) => void;
+  onPlan: (plan: FindingPlan) => void;
 }) {
   return (
     <article className="finding-detail" aria-labelledby="finding-title">
@@ -74,6 +83,17 @@ function FindingDetail({ finding, review, onDecide, onSchedule }: {
       <h3 id="finding-title">{finding.title}</h3>
       <code className="finding-location">{finding.file}:{finding.line}</code>
       <p className="finding-explanation">{finding.explanation}</p>
+      {result && (
+        <p className={`application-result ${result.addressed ? "addressed" : "not-addressed"}`}>
+          <strong>{result.addressed ? "Addressed by Claude Code:" : "Not addressed:"}</strong> {result.note}
+        </p>
+      )}
+      {publishedIn && (
+        <p className="application-result addressed">
+          <strong>Published for the author.</strong>{" "}
+          <button className="link-button" onClick={() => void openUrl(publishedIn)} type="button">Open the review</button>
+        </p>
+      )}
 
       {finding.suggestedChange ? (
         <section className="suggested-change">
@@ -92,33 +112,57 @@ function FindingDetail({ finding, review, onDecide, onSchedule }: {
           {review.decision !== "pending" && <button className="link-button" onClick={() => onDecide("pending")} type="button">Undo</button>}
         </div>
         {review.decision === "accepted" && (
-          <label className="schedule-toggle">
-            <input checked={review.addressInNextUpdate} onChange={(event) => onSchedule(event.target.checked)} type="checkbox" />
-            <span>{review.addressInNextUpdate ? "Address in the next update" : "Deferred — kept accepted for later"}</span>
-          </label>
+          <div className="plan-options" role="radiogroup" aria-label="What to do with it">
+            {planOptions.map((option) => (
+              <button aria-checked={review.plan === option.value} className={review.plan === option.value ? "selected" : ""} key={option.value} onClick={() => onPlan(option.value)} role="radio" title={option.hint} type="button">
+                {option.label}
+              </button>
+            ))}
+          </div>
         )}
       </div>
     </article>
   );
 }
 
-/** Lets the user inspect each finding of the latest run and decide what the next update addresses. */
-export function FindingsReview({ run, running, onDecide, onSchedule }: {
+/**
+ * Lets the user triage each finding of the latest run, then have Claude Code
+ * fix the ones planned for a fix, or publish the others for the author.
+ */
+export function FindingsReview({
+  pullRequest, run, running, applying, onDecide, onPlan, onApply, onCancelApply, onPublished, onPushed,
+}: {
+  pullRequest: PullRequest;
   run: WorkflowRun;
   running: boolean;
+  applying: boolean;
   onDecide: (findingIds: string[], decision: FindingDecision) => void;
-  onSchedule: (findingId: string, addressInNextUpdate: boolean) => void;
+  onPlan: (findingId: string, plan: FindingPlan) => void;
+  onApply: () => void;
+  onCancelApply: (applicationId: string) => void;
+  onPublished: (review: PublishedReview) => void;
+  onPushed: (commit: PushedCommit) => void;
 }) {
   const [filter, setFilter] = useState<DecisionFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
 
   const reviewOf = (id: string) => run.reviews[id] ?? pendingReview;
+  const resultOf = (id: string) => run.application?.results[id];
   const counts = useMemo(() => triageCounts(run.findings, run.reviews), [run.findings, run.reviews]);
-  const visibleFindings = run.findings.filter((finding) => matchesDecisionFilter(reviewOf(finding.id), filter));
+  const toComment = useMemo(() => plannedFindings(run, "comment"), [run]);
+  const visibleFindings = run.findings.filter((finding) => filter === "all" || filterOf(reviewOf(finding.id)) === filter);
   const groups = groupBySkill(visibleFindings);
   const selected = run.findings.find((finding) => finding.id === selectedId) ?? groups[0]?.[1].findings[0] ?? null;
   const visiblePendingIds = visibleFindings.filter((finding) => reviewOf(finding.id).decision === "pending").map((finding) => finding.id);
   const reviewSteps = run.steps.filter((step) => step.kind === "review");
+
+  const busy = running ? "Wait for the run to finish."
+    : applying ? "Wait for Claude Code to finish applying findings."
+    : !checkoutSha(run) ? "The run never checked the pull request out."
+    : null;
+  const applyBlocker = busy ?? (counts.fix ? null : "Accept findings and plan them as \"Fix with Claude\" first.");
+  const publishBlocker = busy ?? (toComment.length ? null : "Accept findings and plan them as \"Comment for author\" first.");
 
   if (!reviewSteps.length) {
     return (
@@ -160,6 +204,7 @@ export function FindingsReview({ run, running, onDecide, onSchedule }: {
               <p className="stage-label">{group.skillName}</p>
               {group.findings.map((finding) => {
                 const review = reviewOf(finding.id);
+                const chip = chipFor(review, resultOf(finding.id), Boolean(run.publishedIn[finding.id]));
                 return (
                   <button aria-current={selected?.id === finding.id} className={`finding-row ${selected?.id === finding.id ? "selected" : ""} ${review.decision}`} key={finding.id} onClick={() => setSelectedId(finding.id)} type="button">
                     <span className={`severity-dot ${finding.severity}`} title={severityLabels[finding.severity]} />
@@ -167,9 +212,7 @@ export function FindingsReview({ run, running, onDecide, onSchedule }: {
                       <strong>{finding.title}</strong>
                       <small>{finding.file}:{finding.line}</small>
                     </span>
-                    <span className={`decision-chip ${review.decision} ${review.decision === "accepted" && !review.addressInNextUpdate ? "deferred" : ""}`}>
-                      {review.decision === "pending" ? "To review" : review.decision === "rejected" ? "Rejected" : review.addressInNextUpdate ? "Next update" : "Deferred"}
-                    </span>
+                    <span className={`decision-chip ${chip.className}`}>{chip.label}</span>
                   </button>
                 );
               })}
@@ -179,19 +222,70 @@ export function FindingsReview({ run, running, onDecide, onSchedule }: {
       </section>
 
       <section className="panel finding-detail-panel">
-        {selected
-          ? <FindingDetail finding={selected} onDecide={(decision) => onDecide([selected.id], decision)} onSchedule={(value) => onSchedule(selected.id, value)} review={reviewOf(selected.id)} />
-          : <div className="no-repositories"><h3>Select a finding</h3></div>}
+        {selected ? (
+          <FindingDetail
+            finding={selected}
+            onDecide={(decision) => onDecide([selected.id], decision)}
+            onPlan={(findingPlan) => onPlan(selected.id, findingPlan)}
+            publishedIn={run.publishedIn[selected.id]}
+            result={resultOf(selected.id)}
+            review={reviewOf(selected.id)}
+          />
+        ) : <div className="no-repositories"><h3>Select a finding</h3></div>}
       </section>
 
       <footer className="update-bar">
         <p>
-          <strong>{counts.queued}</strong> finding{counts.queued === 1 ? "" : "s"} queued for the next update
-          {counts.accepted - counts.queued > 0 && <> · {counts.accepted - counts.queued} deferred</>}
+          <strong>{counts.fix}</strong> to fix · <strong>{counts.comment}</strong> to comment
           {counts.pending > 0 && <> · {counts.pending} still to review</>}
         </p>
-        <button className="load-button" disabled title="Applying findings with Claude Code is not built yet." type="button">Apply with Claude Code</button>
+        <div className="update-actions">
+          <button
+            className="load-button"
+            disabled={Boolean(publishBlocker)}
+            onClick={() => setPublishing(true)}
+            title={publishBlocker ?? "Preview the review before anything is posted."}
+            type="button"
+          >
+            Publish {toComment.length || ""} for the author…
+          </button>
+          <button
+            className="load-button"
+            disabled={Boolean(applyBlocker)}
+            onClick={onApply}
+            title={applyBlocker ?? "Claude Code edits the pull request's local checkout. You review the changes before anything is pushed."}
+            type="button"
+          >
+            {applying ? <><span className="spinner" />Applying…</> : "Apply with Claude Code"}
+          </button>
+        </div>
       </footer>
+
+      {run.application && (
+        <ApplicationDetails
+          application={run.application}
+          findings={run.findings}
+          lastPush={run.lastPush}
+          onCancel={() => run.application && onCancelApply(run.application.id)}
+          onPushed={onPushed}
+          pullRequest={pullRequest}
+          pushBlocker={busy}
+          run={run}
+        />
+      )}
+
+      {publishing && (
+        <PublishReviewDialog
+          findings={toComment}
+          onClose={() => setPublishing(false)}
+          onPublished={(review) => {
+            onPublished(review);
+            setPublishing(false);
+          }}
+          pullRequest={pullRequest}
+          run={run}
+        />
+      )}
     </div>
   );
 }

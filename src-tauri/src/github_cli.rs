@@ -3,11 +3,15 @@
 //! fine-grained personal access tokens.
 //!
 //! `gh` authenticates every call itself (OAuth, SSO, keychain storage), so
-//! Skillflow never sees a token for these accounts. Only read calls are made:
+//! Skillflow never sees a token for these accounts. Reads use
 //! `gh api --method GET` with a path Skillflow builds from validated names.
+//! Every write Skillflow makes to GitHub (`post`) goes through `gh` too,
+//! whichever way the account was connected.
 
 use std::path::Path;
 use std::process::Stdio;
+
+use tokio::io::AsyncWriteExt;
 use std::time::Duration;
 
 use serde_json::{Deserializer, Value};
@@ -24,7 +28,7 @@ const GH_TIMEOUT: Duration = Duration::from_secs(120);
 const AUTH_REQUIRED_EXIT_CODE: i32 = 4;
 
 pub async fn get(path: &str) -> Result<Value, String> {
-    let output = api(path, false).await?;
+    let output = api(path, Request::Get { paginate: false }).await?;
     values_in(&output)?
         .into_iter()
         .next()
@@ -34,7 +38,7 @@ pub async fn get(path: &str) -> Result<Value, String> {
 /// Every item of a paginated list. `--paginate` prints one JSON array per
 /// page, back to back, so the arrays are read as a stream and joined.
 pub async fn get_all(path: &str) -> Result<Vec<Value>, String> {
-    let output = api(path, true).await?;
+    let output = api(path, Request::Get { paginate: true }).await?;
     let mut items = Vec::new();
     for page in values_in(&output)? {
         match page {
@@ -43,6 +47,21 @@ pub async fn get_all(path: &str) -> Result<Vec<Value>, String> {
         }
     }
     Ok(items)
+}
+
+/// Sends `body` as JSON with a POST, such as a pull request review, and
+/// returns what GitHub answered.
+pub async fn post(path: &str, body: &Value) -> Result<Value, String> {
+    let output = api(path, Request::Post { body }).await?;
+    values_in(&output)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "The GitHub CLI returned an empty response.".to_string())
+}
+
+enum Request<'a> {
+    Get { paginate: bool },
+    Post { body: &'a Value },
 }
 
 /// The git credential helper that lets `git fetch` use gh's login, as
@@ -63,32 +82,46 @@ async fn gh_path() -> Result<std::path::PathBuf, String> {
     })
 }
 
-async fn api(path: &str, paginate: bool) -> Result<String, String> {
+async fn api(path: &str, request: Request<'_>) -> Result<String, String> {
     // A path starting with `-` would be read as an option.
     if path.is_empty() || path.starts_with('-') {
         return Err("Invalid GitHub API path.".into());
     }
     let mut command = Command::new(gh_path().await?);
     command
-        .args(["api", "--hostname", HOSTNAME, "--method", "GET"])
+        .args(["api", "--hostname", HOSTNAME])
         .args(["-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28"]);
-    if paginate {
-        command.arg("--paginate");
-    }
-    let output = timeout(
-        GH_TIMEOUT,
-        command
-            .arg(path)
-            .env("PATH", environment::search_path().await)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .output(),
-    )
+    let input = match request {
+        Request::Get { paginate } => {
+            command.args(["--method", "GET"]);
+            if paginate {
+                command.arg("--paginate");
+            }
+            None
+        }
+        // The body goes through stdin, never the command line.
+        Request::Post { body } => {
+            command.args(["--method", "POST", "--input", "-"]);
+            Some(body.to_string())
+        }
+    };
+    command
+        .arg(path)
+        .env("PATH", environment::search_path().await)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = timeout(GH_TIMEOUT, async {
+        let mut child = command.spawn()?;
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin.write_all(input.as_bytes()).await?;
+        }
+        child.wait_with_output().await
+    })
     .await
     .map_err(|_| "The GitHub CLI did not answer in time.".to_string())?
     .map_err(|error| format!("Could not run the GitHub CLI: {error}"))?;

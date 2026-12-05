@@ -8,7 +8,7 @@ function pullRequestBy(login: string, number: number): PullRequest {
     id: number, number, title: `Change ${number}`, state: "open", draft: false, merged_at: null,
     created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
     html_url: `https://github.com/octo/app/pull/${number}`, repository_full_name: "octo/app",
-    user: { login, avatar_url: "" }, head: { ref: "feature" }, base: { ref: "main" },
+    user: { login, avatar_url: "" }, head: { ref: "feature", repo: { full_name: "octo/app" } }, base: { ref: "main" },
   };
 }
 
