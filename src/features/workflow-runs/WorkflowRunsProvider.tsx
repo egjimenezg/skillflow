@@ -110,8 +110,8 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
         pullNumber: pullRequest.number,
         baseRef: pullRequest.base.ref,
         headSha: checkoutSha(run) ?? "",
-        findings: findings.map(({ id, severity, title, explanation, file, line, suggestedChange }) =>
-          ({ id, severity, title, explanation, file, line, suggestedChange })),
+        findings: findings.map(({ id, severity, title, explanation, file, line, suggestedChange, trace }) =>
+          ({ id, severity, title, explanation, file, line, suggestedChange, trace })),
       },
       progress,
     ).catch((reason) => progress({

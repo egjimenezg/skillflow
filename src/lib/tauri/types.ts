@@ -86,6 +86,13 @@ export type SuggestedChange = {
   diff: string;
 };
 
+/** One step on the way to a bug: a line of the reviewed commit, and what happens there. */
+export type TraceStep = {
+  file: string;
+  line: number;
+  note: string;
+};
+
 export type Finding = {
   /** `${runId}:${nodeId}:${index}` */
   id: string;
@@ -100,6 +107,21 @@ export type Finding = {
   /** 0 when the finding applies to the whole file. */
   line: number;
   suggestedChange: SuggestedChange | null;
+  /** How the problem comes about, ending where it goes wrong; empty when the finding isn't about behaviour. */
+  trace: TraceStep[];
+};
+
+/** Mirrors `excerpts::Excerpt` in `src-tauri/src/runs/excerpts.rs`. */
+export type CodeExcerpt = {
+  file: string;
+  line: number;
+  /** Whether the reviewed commit has this file and line; a trace step that isn't found is left out. */
+  found: boolean;
+  /** Why the lines can't be shown, such as a line the file doesn't have. */
+  unavailable: string | null;
+  /** The number of the first entry in `lines`. */
+  startLine: number;
+  lines: string[];
 };
 
 /** What `start_workflow_run` runs: the steps of one workflow, in execution order. */
@@ -132,7 +154,7 @@ export type ApplyRequest = {
   baseRef: string;
   /** The commit the run checked out; Rust refuses if the checkout moved since. */
   headSha: string;
-  findings: Pick<Finding, "id" | "severity" | "title" | "explanation" | "file" | "line" | "suggestedChange">[];
+  findings: Pick<Finding, "id" | "severity" | "title" | "explanation" | "file" | "line" | "suggestedChange" | "trace">[];
 };
 
 /** Mirrors `publish::DraftRequest` in `src-tauri/src/runs/publish.rs`. */
@@ -141,7 +163,7 @@ export type DraftRequest = {
   baseRef: string;
   /** The commit the findings were reported on. */
   headSha: string;
-  findings: Pick<Finding, "id" | "skillName" | "severity" | "category" | "title" | "explanation" | "file" | "line" | "suggestedChange">[];
+  findings: Pick<Finding, "id" | "skillName" | "severity" | "category" | "title" | "explanation" | "file" | "line" | "suggestedChange" | "trace">[];
 };
 
 /** A review exactly as it will be posted. Mirrors `publish::ReviewDraft`. */

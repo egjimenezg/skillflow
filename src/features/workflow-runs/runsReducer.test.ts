@@ -19,6 +19,7 @@ const finding: Finding = {
   file: "src/loop.ts",
   line: 3,
   suggestedChange: null,
+  trace: [],
 };
 
 const receivedAt = "2026-12-02T10:01:00Z";

@@ -4,9 +4,9 @@ use serde_json::json;
 
 use super::{
     comment_body, commentable_lines, draft, published_finding_ids, review_payload, validate_publish_request,
-    DraftComment, DraftRequest, FindingToPublish, PublishRequest, ReviewDraft,
+    DraftComment, DraftRequest, FindingToPublish, LineLinks, PublishRequest, ReviewDraft,
 };
-use crate::runs::findings::{Severity, SuggestedChange};
+use crate::runs::findings::{Severity, SuggestedChange, TraceStep};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -43,6 +43,7 @@ fn finding(id: &str, file: &str, line: u32) -> FindingToPublish {
         file: file.into(),
         line,
         suggested_change: None,
+        trace: Vec::new(),
     }
 }
 
@@ -88,11 +89,28 @@ fn writes_a_finding_as_markdown_with_its_suggested_change() {
     });
 
     assert_eq!(
-        comment_body(&with_change),
+        comment_body(&with_change, &LineLinks { repository: "octo/app", commit: HEAD }),
         "**Indexes an empty list** · Important · correctness\n\nload() can return no items.\n\n\
          **Suggested change:** Use first().\n\n```diff\n-    items[0]\n+    items.first()\n```\n\n\
          <sub>Reported by the `code-review` skill.</sub>"
     );
+}
+
+#[test]
+fn lists_the_trace_with_links_to_the_reviewed_commit() {
+    let mut traced = finding("a", "src/list.rs", 11);
+    traced.trace = vec![
+        TraceStep { file: "src/api.rs".into(), line: 4, note: "Passes the request's items through.".into() },
+        TraceStep { file: "src/list.rs".into(), line: 11, note: "Indexes them without a check.".into() },
+    ];
+
+    let body = comment_body(&traced, &LineLinks { repository: "octo/app", commit: HEAD });
+
+    assert!(body.contains(&format!(
+        "**How it happens**\n\n\
+         1. [`src/api.rs:4`](https://github.com/octo/app/blob/{HEAD}/src/api.rs#L4) Passes the request's items through.\n\
+         2. [`src/list.rs:11`](https://github.com/octo/app/blob/{HEAD}/src/list.rs#L11) Indexes them without a check."
+    )), "{body}");
 }
 
 #[test]

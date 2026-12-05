@@ -5,3 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 The guidance is shared with other coding agents and lives in `AGENTS.md`:
 
 @AGENTS.md
+
+## Git
+
+- Commit the changes without the `Co-Authored-By` line: never add a `Co-Authored-By: Claude …` trailer to commit messages.

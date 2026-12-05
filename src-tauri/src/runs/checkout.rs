@@ -167,6 +167,29 @@ pub struct PushTarget<'a> {
     pub branch: &'a str,
 }
 
+/// A file as it is in `commit`, read from the bare repository. `None` when the
+/// commit has no such file. Git resolves `path` inside the commit, so it can't
+/// reach anything else on disk.
+pub async fn file_at_commit(
+    tools: &Tools,
+    data_dir: &Path,
+    repository: &str,
+    commit: &str,
+    path: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    let bare = layout(data_dir, repository, 0).repository;
+    if !bare.join("HEAD").exists() {
+        return Err("This pull request hasn't been checked out yet. Run the workflow first.".into());
+    }
+    let output = Git { tools }
+        .command(Some(&bare))
+        .args(["cat-file", "blob", &format!("{commit}:{path}")])
+        .output()
+        .await
+        .map_err(|error| format!("Could not run git: {error}"))?;
+    Ok(output.status.success().then_some(output.stdout))
+}
+
 /// Commits everything in the worktree and pushes it to the pull request's
 /// branch, without forcing. Returns the new commit.
 ///

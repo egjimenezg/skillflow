@@ -3,7 +3,10 @@ import { useMemo, useState } from "react";
 
 import type { PublishedReview, PullRequest, PushedCommit } from "../../lib/tauri/types";
 import { ApplicationDetails } from "./ApplicationDetails";
+import { CodeExcerptView } from "./CodeExcerptView";
 import { DiffView } from "./DiffView";
+import { FailureTrace } from "./FailureTrace";
+import { useCodeExcerpts } from "./hooks/useCodeExcerpts";
 import { PublishReviewDialog } from "./PublishReviewDialog";
 import { checkoutSha, pendingReview, plannedFindings } from "./runsReducer";
 import type {
@@ -65,8 +68,33 @@ function chipFor(review: FindingReview, result: FindingResult | undefined, publi
   return { className: `accepted plan-${review.plan}`, label: labels[review.plan] };
 }
 
-function FindingDetail({ finding, review, result, publishedIn, onDecide, onPlan }: {
+/**
+ * Where the finding is in the reviewed code: its trace when the review gave
+ * one, otherwise the lines around the finding itself.
+ */
+function FindingCode({ finding, repository, commit }: { finding: Finding; repository: string; commit: string | null }) {
+  const locations = finding.trace.length ? finding.trace : finding.line > 0 ? [{ file: finding.file, line: finding.line }] : [];
+  const { excerptAt, error } = useCodeExcerpts(repository, commit, locations);
+
+  if (!locations.length) return null;
+  if (error) return <p className="excerpt-unavailable">{error}</p>;
+  if (finding.trace.length) return <FailureTrace excerptAt={excerptAt} trace={finding.trace} />;
+  const excerpt = excerptAt(locations[0]);
+  return (
+    <section aria-label="Code">
+      <p className="inspector-label">Code</p>
+      {excerpt
+        ? <CodeExcerptView excerpt={excerpt} failing />
+        : <p className="excerpt-unavailable"><span className="spinner dark" />Reading the code…</p>}
+    </section>
+  );
+}
+
+function FindingDetail({ finding, repository, commit, review, result, publishedIn, onDecide, onPlan }: {
   finding: Finding;
+  repository: string;
+  /** The commit the review saw, which the finding's lines refer to. */
+  commit: string | null;
   review: FindingReview;
   result: FindingResult | undefined;
   publishedIn: string | undefined;
@@ -83,6 +111,7 @@ function FindingDetail({ finding, review, result, publishedIn, onDecide, onPlan 
       <h3 id="finding-title">{finding.title}</h3>
       <code className="finding-location">{finding.file}:{finding.line}</code>
       <p className="finding-explanation">{finding.explanation}</p>
+      <FindingCode commit={commit} finding={finding} key={finding.id} repository={repository} />
       {result && (
         <p className={`application-result ${result.addressed ? "addressed" : "not-addressed"}`}>
           <strong>{result.addressed ? "Addressed by Claude Code:" : "Not addressed:"}</strong> {result.note}
@@ -224,10 +253,12 @@ export function FindingsReview({
       <section className="panel finding-detail-panel">
         {selected ? (
           <FindingDetail
+            commit={run.headSha}
             finding={selected}
             onDecide={(decision) => onDecide([selected.id], decision)}
             onPlan={(findingPlan) => onPlan(selected.id, findingPlan)}
             publishedIn={run.publishedIn[selected.id]}
+            repository={pullRequest.repository_full_name}
             result={resultOf(selected.id)}
             review={reviewOf(selected.id)}
           />

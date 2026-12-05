@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::findings::{Severity, SuggestedChange};
+use super::findings::{Severity, SuggestedChange, TraceStep};
 use super::{valid_branch_name, valid_commit};
 use crate::valid_repository;
 
@@ -40,6 +40,8 @@ pub struct FindingToPublish {
     pub file: String,
     pub line: u32,
     pub suggested_change: Option<SuggestedChange>,
+    #[serde(default)]
+    pub trace: Vec<TraceStep>,
 }
 
 /// What will be posted (`ReviewDraft` in `src/lib/tauri/types.ts`).
@@ -116,6 +118,7 @@ pub fn validate_publish_request(request: &PublishRequest) -> Result<(), String> 
 /// Places each finding inline when GitHub allows it, in the summary otherwise.
 pub fn draft(request: &DraftRequest, pull_request_diff: &str) -> ReviewDraft {
     let commentable = commentable_lines(pull_request_diff);
+    let links = LineLinks { repository: &request.repository, commit: &request.head_sha };
     let mut comments = Vec::new();
     let mut in_summary = Vec::new();
     for finding in &request.findings {
@@ -126,7 +129,7 @@ pub fn draft(request: &DraftRequest, pull_request_diff: &str) -> ReviewDraft {
                 finding_id: finding.id.clone(),
                 path: finding.file.clone(),
                 line: finding.line,
-                body: comment_body(finding),
+                body: comment_body(finding, &links),
             });
         } else {
             in_summary.push(finding);
@@ -134,7 +137,7 @@ pub fn draft(request: &DraftRequest, pull_request_diff: &str) -> ReviewDraft {
     }
     ReviewDraft {
         commit_sha: request.head_sha.clone(),
-        body: summary_body(request.findings.len(), &in_summary),
+        body: summary_body(request.findings.len(), &in_summary, &links),
         comments,
         summary_finding_ids: in_summary.iter().map(|finding| finding.id.clone()).collect(),
     }
@@ -184,7 +187,31 @@ fn severity_label(severity: Severity) -> &'static str {
     }
 }
 
-pub fn comment_body(finding: &FindingToPublish) -> String {
+/// Builds links to lines of the reviewed commit, which stay valid after pushes.
+pub struct LineLinks<'a> {
+    pub repository: &'a str,
+    pub commit: &'a str,
+}
+
+impl LineLinks<'_> {
+    fn to(&self, file: &str, line: u32) -> String {
+        format!("https://github.com/{}/blob/{}/{file}#L{line}", self.repository, self.commit)
+    }
+}
+
+/// The trace as a numbered list, each step linked to its line.
+fn trace_markdown(trace: &[TraceStep], links: &LineLinks) -> String {
+    let steps: Vec<String> = trace
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            format!("{}. [`{}:{}`]({}) {}", index + 1, step.file, step.line, links.to(&step.file, step.line), step.note.trim())
+        })
+        .collect();
+    format!("**How it happens**\n\n{}", steps.join("\n"))
+}
+
+pub fn comment_body(finding: &FindingToPublish, links: &LineLinks) -> String {
     let mut body = format!(
         "**{}** · {} · {}\n\n{}",
         finding.title.trim(),
@@ -192,6 +219,9 @@ pub fn comment_body(finding: &FindingToPublish) -> String {
         finding.category.trim(),
         finding.explanation.trim()
     );
+    if !finding.trace.is_empty() {
+        body.push_str(&format!("\n\n{}", trace_markdown(&finding.trace, links)));
+    }
     if let Some(change) = &finding.suggested_change {
         body.push_str(&format!("\n\n**Suggested change:** {}", change.description.trim()));
         if !change.diff.trim().is_empty() {
@@ -202,7 +232,7 @@ pub fn comment_body(finding: &FindingToPublish) -> String {
     body
 }
 
-fn summary_body(total: usize, in_summary: &[&FindingToPublish]) -> String {
+fn summary_body(total: usize, in_summary: &[&FindingToPublish], links: &LineLinks) -> String {
     let mut body = format!(
         "{total} finding{} from a Claude Code review.",
         if total == 1 { "" } else { "s" }
@@ -211,7 +241,7 @@ fn summary_body(total: usize, in_summary: &[&FindingToPublish]) -> String {
         body.push_str(" These are on lines this pull request doesn't change, so they can't be inline comments:");
         for finding in in_summary {
             let location = if finding.line > 0 { format!("{}:{}", finding.file, finding.line) } else { finding.file.clone() };
-            body.push_str(&format!("\n\n---\n\n`{location}`\n\n{}", comment_body(finding)));
+            body.push_str(&format!("\n\n---\n\n`{location}`\n\n{}", comment_body(finding, links)));
         }
     }
     body

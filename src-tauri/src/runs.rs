@@ -14,6 +14,7 @@
 mod apply;
 mod checkout;
 mod claude;
+mod excerpts;
 mod findings;
 mod publish;
 
@@ -28,6 +29,7 @@ use tokio::sync::watch;
 
 use crate::{environment, github_cli, valid_repository, Accounts};
 use apply::{ApplicationEvent, ApplyRequest};
+use excerpts::{Excerpt, ExcerptRequest};
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepProgress, StepResult};
 use findings::Finding;
@@ -205,6 +207,14 @@ pub async fn publish_findings_review(request: PublishRequest) -> Result<Publishe
         .map(str::to_string)
         .unwrap_or_else(|| format!("https://github.com/{}/pull/{}", request.repository, request.pull_number));
     Ok(PublishedReview { url, finding_ids: publish::published_finding_ids(&request.draft) })
+}
+
+/// The code around each location, as it is in the commit the review saw.
+#[tauri::command]
+pub async fn read_code_excerpts(app: AppHandle, request: ExcerptRequest) -> Result<Vec<Excerpt>, String> {
+    excerpts::validate(&request)?;
+    let tools = environment::tools().await?;
+    excerpts::read(&tools, &data_dir(&app)?, &request).await
 }
 
 #[derive(Debug, Deserialize)]

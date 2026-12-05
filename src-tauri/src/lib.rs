@@ -175,6 +175,7 @@ pub fn run() {
             runs::draft_findings_review,
             runs::publish_findings_review,
             runs::push_checkout,
+            runs::read_code_excerpts,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
