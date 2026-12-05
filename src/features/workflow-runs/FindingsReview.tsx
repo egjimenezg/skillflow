@@ -79,13 +79,10 @@ function FindingCode({ finding, repository, commit }: { finding: Finding; reposi
   if (!locations.length) return null;
   if (error) return <p className="excerpt-unavailable">{error}</p>;
   if (finding.trace.length) return <FailureTrace excerptAt={excerptAt} trace={finding.trace} />;
-  const excerpt = excerptAt(locations[0]);
   return (
     <section aria-label="Code">
       <p className="inspector-label">Code</p>
-      {excerpt
-        ? <CodeExcerptView excerpt={excerpt} failing />
-        : <p className="excerpt-unavailable"><span className="spinner dark" />Reading the code…</p>}
+      <CodeExcerptView excerpt={excerptAt(locations[0])} failing />
     </section>
   );
 }

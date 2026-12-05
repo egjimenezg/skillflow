@@ -27,9 +27,7 @@ export function FailureTrace({ trace, excerptAt }: {
               <div className="trace-step">
                 <p className="trace-note">{step.note}</p>
                 <code className="finding-location">{step.file}:{step.line}</code>
-                {excerpt
-                  ? <CodeExcerptView excerpt={excerpt} failing={last} />
-                  : <p className="excerpt-unavailable"><span className="spinner dark" />Reading the code…</p>}
+                <CodeExcerptView excerpt={excerpt} failing={last} />
               </div>
             </li>
           );
