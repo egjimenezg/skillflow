@@ -48,6 +48,7 @@ function stateWithRun(overrides: Partial<WorkflowRun> = {}): WorkflowRunsState {
       application: null,
       lastPush: null,
       publishedIn: {},
+      startedByWatch: null,
       ...overrides,
     },
   };

@@ -51,3 +51,10 @@ export const ExternalLinkIcon = () => (
 export const PlayIcon = () => (
   <Icon size={14}><path d="M7 5v14l12-7L7 5Z" fill="currentColor" stroke="currentColor" strokeLinejoin="round" strokeWidth="2" /></Icon>
 );
+
+export const WatchIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" strokeLinejoin="round" strokeWidth="2" />
+    <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="2" />
+  </Icon>
+);

@@ -424,3 +424,61 @@ input::placeholder { color: #a9abb0; }
 .cli-connect-divider { color: #a0a2a6; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
 .cli-connect small { color: #8a8c90; font-size: 10px; }
 .cli-connect code { background: #f3f4f6; border-radius: 4px; font-size: 10px; padding: 1px 4px; }
+
+/* Workflow templates */
+.workflow-templates { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; }
+.template-row { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
+.template-row .inspector-label { margin: 0; min-width: 62px; }
+.template-row select, .template-row input { background: #fff; border: 1px solid #dededa; border-radius: 7px; color: #3b3d42; flex: 1 1 220px; font-size: 11px; height: 32px; max-width: 360px; padding: 0 9px; }
+.workflow-templates .application-note, .workflow-templates .error-message { margin: 2px 0 0; }
+
+/* Review watches */
+.account-nav.stale small { color: #e0a65a; }
+.account-nav.stale img { opacity: .55; }
+.watch-badge { align-items: center; background: #eef2ff; border: 1px solid #d6defa; border-radius: 4px; color: #3d4f9a; display: inline-flex; flex: 0 0 auto; font-size: 8px; font-weight: 700; gap: 3px; padding: 1px 5px; }
+.watch-badge.failed { background: #fff4f2; border-color: #f3d9d5; color: #a43d33; }
+.watch-badge.running, .watch-badge.queued { background: #fbf8e6; border-color: #eee5b5; color: #7a6a1c; }
+.watches-page { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.watches-toolbar { align-items: center; display: flex; gap: 14px; }
+.watches-toolbar p { color: #8b8e92; flex: 1; font-size: 11px; margin: 0; }
+.run-limit { align-items: center; color: #6d7074; display: flex; font-size: 10px; font-weight: 600; gap: 7px; }
+.run-limit select { background: #fff; border: 1px solid #dededa; border-radius: 7px; font-size: 11px; height: 32px; padding: 0 6px; }
+.watch-form { display: grid; gap: 4px 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 4px 18px 6px; }
+.watch-form label, .watch-form > div { display: flex; flex-direction: column; min-width: 0; }
+.watch-form input:not([type="checkbox"]), .watch-form select { background: #fff; border: 1px solid #dededa; border-radius: 7px; color: #3b3d42; font-size: 12px; height: 34px; padding: 0 9px; }
+.field-note { color: #8b8e92; font-size: 10px; line-height: 1.45; margin-top: 5px; }
+.day-toggle { align-self: flex-start; }
+.day-toggle button { font-size: 10px; padding: 6px 9px; }
+.day-toggle button.selected { color: #4f5b16; }
+.watch-form label.watch-enabled { align-items: center; align-self: end; flex-direction: row; font-size: 12px; gap: 7px; height: 34px; }
+.watch-form-error { margin: 8px 18px; }
+.watch-form-actions { border-top: 1px solid #ecece8; display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px; }
+.watch-card { padding: 16px 18px; }
+.watch-card.off { background: #fbfbf9; }
+.watch-card.off h3 { color: #8b8e92; }
+.watch-header { align-items: flex-start; display: flex; gap: 16px; justify-content: space-between; }
+.watch-header h3 { color: #292b30; font-size: 14px; margin: 0 0 4px; }
+.watch-header p { color: #8b8e92; font-size: 11px; line-height: 1.45; margin: 0; }
+.watch-actions { align-items: center; display: flex; flex: 0 0 auto; gap: 8px; }
+.watch-switch { align-items: center; color: #5e6065; display: flex; font-size: 11px; font-weight: 600; gap: 5px; }
+.watch-warning { background: #fdf6ea; border: 1px solid #f1dfbd; border-radius: 8px; color: #8a5a12; font-size: 11px; margin: 12px 0 0; padding: 8px 11px; }
+.watch-times { display: flex; gap: 32px; margin: 14px 0 4px; }
+.watch-times dt { color: #8a8d91; font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.watch-times dd { color: #3b3d42; font-size: 12px; margin: 3px 0 0; }
+.check-details { border-top: 1px solid #ecece8; margin-top: 12px; padding-top: 10px; }
+.check-summary { color: #5e6065; font-size: 11px; margin: 0 0 6px; }
+.check-summary strong { color: #292b30; }
+.check-summary .spinner { margin-left: 7px; }
+.check-details .run-error { margin: 6px 0; }
+.check-list { display: flex; flex-direction: column; gap: 5px; list-style: none; margin: 6px 0 0; padding: 0; }
+.check-list li { align-items: baseline; display: flex; flex-wrap: wrap; font-size: 11px; gap: 6px; }
+.check-list small { color: #8b8e92; font-size: 10px; }
+.check-list .check-error { color: #a43d33; flex-basis: 100%; padding-left: 4px; white-space: pre-wrap; }
+.check-title { color: #3b3d42; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.run-state { border-radius: 999px; font-size: 8px; font-weight: 700; padding: 2px 7px; white-space: nowrap; }
+.run-state.queued, .run-state.skipped { background: #f0f0ec; color: #77797e; }
+.run-state.running { background: #fbf8e6; color: #7a6a1c; }
+.run-state.succeeded { background: #e7f7e9; color: #2f8044; }
+.run-state.failed, .run-state.cancelled { background: #fff4f2; color: #a43d33; }
+.earlier-checks { margin-top: 10px; }
+.earlier-checks summary { color: #6d7074; cursor: pointer; font-size: 11px; font-weight: 600; }

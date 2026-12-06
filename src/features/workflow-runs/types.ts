@@ -86,4 +86,6 @@ export type WorkflowRun = {
   lastPush: PushedCommit | null;
   /** The review each published finding went out in, by finding id. */
   publishedIn: Record<string, string>;
+  /** Set when a review watch started the run rather than the user. */
+  startedByWatch: { watchId: string; templateName: string } | null;
 };

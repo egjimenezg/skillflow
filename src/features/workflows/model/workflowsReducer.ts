@@ -23,7 +23,9 @@ export type WorkflowChange =
   | { type: "moveNodes"; positions: Record<string, CanvasPosition> }
   | { type: "moveInSequence"; nodeId: string; direction: SequenceDirection }
   | { type: "setNodeKind"; nodeId: string; kind: SkillKind }
-  | { type: "tidyLayout" };
+  | { type: "tidyLayout" }
+  /** Replaces the whole graph, such as with a copy of a template. */
+  | { type: "replace"; workflow: Workflow };
 
 export type WorkflowsAction = { pullRequestKey: PullRequestKey; change: WorkflowChange };
 
@@ -48,6 +50,8 @@ export function applyWorkflowChange(workflow: Workflow, change: WorkflowChange):
       return setNodeKind(workflow, change.nodeId, change.kind);
     case "tidyLayout":
       return layoutByStage(workflow);
+    case "replace":
+      return change.workflow;
   }
 }
 

@@ -12,6 +12,7 @@ import { useWorkflowRun } from "../workflow-runs/hooks/useWorkflowRun";
 import { nodeCount } from "../workflows/model/graph";
 import { SkillAssignment } from "../workflows/SkillAssignment";
 import { WorkflowEditor } from "../workflows/WorkflowEditor";
+import { WorkflowTemplates } from "../workflows/WorkflowTemplates";
 import { useWorkflow } from "../workflows/hooks/useWorkflow";
 import { pullRequestKey } from "./identity";
 
@@ -92,6 +93,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
       </div>
       {run?.error && <p className="run-error" role="alert">{run.error}</p>}
 
+      {(tab === "skills" || tab === "workflow") && <WorkflowTemplates onUse={workflowActions.replaceWith} workflow={workflow} />}
       {tab === "skills" && <SkillAssignment actions={workflowActions} onOpenGraph={() => setTab("workflow")} workflow={workflow} />}
       {tab === "workflow" && <WorkflowEditor actions={workflowActions} stepsByNode={stepsByNode} workflow={workflow} />}
       {tab === "findings" && (run ? (
@@ -123,6 +125,7 @@ function RunStatus({ run, running }: { run: WorkflowRun; running: boolean }) {
   const parts = running
     ? [run.statusMessage ?? "Running…", `${finishedSteps} of ${run.steps.length} done`]
     : [`Last run finished ${relativeDate(run.finishedAt ?? run.startedAt)}`];
+  if (run.startedByWatch) parts.unshift(`Started by a review watch (${run.startedByWatch.templateName})`);
   if (cost > 0) parts.push(formatCost(cost));
   return (
     <span className="run-status" title={run.worktreePath ? `Checked out at ${run.worktreePath}` : undefined}>

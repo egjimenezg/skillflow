@@ -221,3 +221,124 @@ export type ApplicationEvent =
     changes: string | null;
     costUsd: number | null;
   };
+
+/** Mirrors `accounts::SavedAccount` in `src-tauri/src/accounts.rs`: who an account is, never a token. */
+export type SavedAccount = {
+  id: number;
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  connectedWith: ConnectionMethod;
+};
+
+/** A saved account after launch: connected again, or waiting for the user. */
+export type RestoredAccount =
+  | ({ status: "connected" } & ConnectionResponse)
+  | { status: "needsReconnecting"; account: SavedAccount; reason: string };
+
+/** Mirrors `templates::Workflow`; the same shape as `Workflow` in `src/features/workflows/types.ts`. */
+export type TemplateWorkflow = {
+  nodes: Record<string, {
+    id: string;
+    skillId: string;
+    skillName: string;
+    kind: "transform" | "review";
+    position: { x: number; y: number };
+  }>;
+  edges: { id: string; from: string; to: string }[];
+};
+
+/** A workflow saved under a name (`TemplateView` in `src-tauri/src/templates.rs`). */
+export type WorkflowTemplate = {
+  id: string;
+  name: string;
+  updatedAt: string;
+  workflow: TemplateWorkflow;
+  stepCount: number;
+  /** The most one run of it can cost, at every step's budget cap. */
+  worstCaseCostUsd: number;
+};
+
+export type WeekDay = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+/** When a watch checks, in the computer's time zone. No days: only when asked. */
+export type WatchSchedule = { time: string; days: WeekDay[] };
+
+export type CheckTrigger = "scheduled" | "catchUp" | "manual";
+
+export type WatchRunState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+/** Mirrors `watches::Check` in `src-tauri/src/watches.rs`. */
+export type WatchCheck = {
+  id: string;
+  trigger: CheckTrigger;
+  startedAt: string;
+  /** Once every run it started has ended. */
+  finishedAt: string | null;
+  /** Why the check failed, exactly as GitHub, `gh` or Skillflow reported it. */
+  error: string | null;
+  waitingOnReview: number | null;
+  started: { number: number; title: string; url: string; runId: string; state: WatchRunState; startedAt: string | null; error: string | null }[];
+  /** Already finished a workflow, so not picked again unless asked. */
+  alreadyRan: { number: number; title: string; url: string; finishedAt: string; startedBy: "you" | "watch" }[];
+  notStarted: { number: number; title: string; url: string; reason: string }[];
+  leftForNextCheck: number;
+};
+
+/** Mirrors `watches::WatchView` in `src-tauri/src/watches.rs`. */
+export type Watch = {
+  id: string;
+  accountId: number;
+  accountLogin: string;
+  repository: string;
+  enabled: boolean;
+  schedule: WatchSchedule;
+  templateId: string;
+  batchSize: number;
+  /** Pull requests to pick at the next check even though they already ran. */
+  pickAgain: number[];
+  lastHandledSlot: string | null;
+  /** Newest first. */
+  checks: WatchCheck[];
+  nextCheck: string | null;
+  checking: boolean;
+  /** `null` once the template is deleted. */
+  templateName: string | null;
+  worstCaseCostUsd: number | null;
+};
+
+export type WatchesView = {
+  /** How many runs all watches together keep going at once. */
+  maxParallelRuns: number;
+  watches: Watch[];
+};
+
+/** What `save_watch` takes: a new watch has no id. */
+export type WatchDraft = {
+  id: string | null;
+  accountId: number;
+  repository: string;
+  enabled: boolean;
+  schedule: WatchSchedule;
+  templateId: string;
+  batchSize: number;
+};
+
+/** A run a watch started (`watch-run-started`), so it shows like one started here. */
+export type WatchRunStarted = {
+  watchId: string;
+  runId: string;
+  accountId: number;
+  repository: string;
+  number: number;
+  title: string;
+  url: string;
+  headSha: string;
+  baseRef: string;
+  templateName: string;
+  workflow: TemplateWorkflow;
+  steps: RunRequest["steps"];
+};
+
+/** An event of a run a watch started (`watch-run-event`). */
+export type WatchRunEvent = { runId: string; pullRequest: string; event: RunEvent };

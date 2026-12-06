@@ -10,40 +10,48 @@
 //! the pull request's branch (`push_checkout`). Findings can also be
 //! published for the author as one review (`publish`). Every write to GitHub
 //! goes through the GitHub CLI's login.
+//!
+//! A run starts from a pull request's workspace (`start_workflow_run`) or from
+//! a review watch (`crate::watches`); both go through `execute`. A run that
+//! finishes every step is recorded in `history`.
 
 mod apply;
 mod checkout;
 mod claude;
 mod excerpts;
 mod findings;
+pub mod history;
 mod publish;
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
-use crate::{environment, github_cli, valid_repository, Accounts};
+use crate::accounts::Accounts;
+use crate::{environment, github_cli, valid_repository};
+use history::{CompletedRun, RunHistoryFile, StartedBy};
 use apply::{ApplicationEvent, ApplyRequest};
 use excerpts::{Excerpt, ExcerptRequest};
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepProgress, StepResult};
 use findings::Finding;
 
-const MAX_STEPS: usize = 20;
+pub const MAX_STEPS: usize = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SkillKind {
     Transform,
     Review,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StepOutcome {
     Succeeded,
@@ -54,25 +62,42 @@ pub enum StepOutcome {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunRequest {
-    run_id: String,
-    account_id: u64,
-    repository: String,
-    pull_number: u64,
-    base_ref: String,
+    pub run_id: String,
+    pub account_id: u64,
+    pub repository: String,
+    pub pull_number: u64,
+    pub base_ref: String,
     /// In execution order.
-    steps: Vec<RunStepRequest>,
+    pub steps: Vec<RunStepRequest>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+impl RunRequest {
+    /// `owner/name#number`, which identifies the pull request across the app.
+    pub fn pull_request(&self) -> String {
+        format!("{}#{}", self.repository, self.pull_number)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunStepRequest {
-    node_id: String,
-    skill_name: String,
-    kind: SkillKind,
+    pub node_id: String,
+    pub skill_name: String,
+    pub kind: SkillKind,
+}
+
+/// The most one step can cost: its budget cap, twice for a review step, which
+/// may need a resumed turn to report its findings.
+pub fn worst_case_step_cost_usd(kind: SkillKind) -> f64 {
+    let cap: f64 = claude::STEP_BUDGET_USD.parse().unwrap_or(0.0);
+    match kind {
+        SkillKind::Transform => cap,
+        SkillKind::Review => cap * 2.0,
+    }
 }
 
 /// Progress of a run (`RunEvent` in `src/lib/tauri/types.ts`).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RunEvent {
     RunStatus { message: String },
@@ -103,7 +128,7 @@ struct ActiveRun {
 
 impl ActiveRuns {
     /// One run or application per pull request at a time, because they share its worktree.
-    fn register(&self, run_id: &str, pull_request: &str) -> Result<watch::Receiver<bool>, String> {
+    pub fn register(&self, run_id: &str, pull_request: &str) -> Result<watch::Receiver<bool>, String> {
         let mut runs = self.0.lock().map_err(|_| "The run registry is unavailable.".to_string())?;
         if runs.values().any(|run| run.pull_request == pull_request) {
             return Err("Claude Code is already working on this pull request. Wait for it to finish, or cancel it.".into());
@@ -126,6 +151,14 @@ impl ActiveRuns {
             runs.remove(run_id);
         }
     }
+
+    /// Whether Claude Code is working on the pull request (`owner/name#number`).
+    pub fn is_busy(&self, pull_request: &str) -> bool {
+        self.0
+            .lock()
+            .map(|runs| runs.values().any(|run| run.pull_request == pull_request))
+            .unwrap_or(true)
+    }
 }
 
 /// Starts a run and returns once it is under way; progress arrives on `on_event`.
@@ -142,15 +175,43 @@ pub async fn start_workflow_run(
     // fetched with the GitHub CLI's login, never with the account's token.
     accounts.access(request.account_id)?;
     let data_dir = data_dir(&app)?;
-    let pull_request = format!("{}#{}", request.repository, request.pull_number);
-    let cancel = runs.register(&request.run_id, &pull_request)?;
+    let cancel = runs.register(&request.run_id, &request.pull_request())?;
 
     tauri::async_runtime::spawn(async move {
-        let outcome = run_workflow(&request, &data_dir, cancel, &on_event).await;
-        app.state::<ActiveRuns>().finish(&request.run_id);
-        let _ = on_event.send(RunEvent::RunFinished { error: outcome.err() });
+        let send = |event: RunEvent| {
+            let _ = on_event.send(event);
+        };
+        execute(&app, &request, &data_dir, cancel, StartedBy::You, &send).await;
     });
     Ok(())
+}
+
+/// Runs a registered run to its end, then records it and sends `RunFinished`.
+/// Returns how it ended and why it stopped, if it did.
+pub async fn execute(
+    app: &AppHandle,
+    request: &RunRequest,
+    data_dir: &Path,
+    cancel: watch::Receiver<bool>,
+    started_by: StartedBy,
+    send: &(dyn Fn(RunEvent) + Sync),
+) -> (StepOutcome, Option<String>) {
+    let cancelled = cancel.clone();
+    let outcome = run_workflow(request, data_dir, cancel, send).await;
+    app.state::<ActiveRuns>().finish(&request.run_id);
+    let ended = match outcome {
+        Ok(head_sha) => {
+            let run = CompletedRun { head_sha, finished_at: Utc::now(), started_by };
+            match history::record(&app.state::<RunHistoryFile>(), &request.pull_request(), run) {
+                Ok(()) => (StepOutcome::Succeeded, None),
+                Err(error) => (StepOutcome::Failed, Some(format!("The run finished, but Skillflow couldn't record it: {error}"))),
+            }
+        }
+        Err(error) if *cancelled.borrow() => (StepOutcome::Cancelled, Some(error)),
+        Err(error) => (StepOutcome::Failed, Some(error)),
+    };
+    send(RunEvent::RunFinished { error: ended.1.clone() });
+    ended
 }
 
 /// Applies the accepted findings in the run's checkout and returns once that is
@@ -296,7 +357,7 @@ fn validate_push(request: &PushRequest) -> Result<(), String> {
     Ok(())
 }
 
-fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+pub fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|error| format!("Could not find Skillflow's data folder: {error}"))
@@ -309,15 +370,13 @@ pub fn cancel_workflow_run(run_id: String, runs: State<'_, ActiveRuns>) {
     runs.cancel(&run_id);
 }
 
+/// Returns the commit the run checked out, once every step succeeded.
 async fn run_workflow(
     request: &RunRequest,
     data_dir: &Path,
     mut cancel: watch::Receiver<bool>,
-    events: &Channel<RunEvent>,
-) -> Result<(), String> {
-    let send = |event: RunEvent| {
-        let _ = events.send(event);
-    };
+    send: &(dyn Fn(RunEvent) + Sync),
+) -> Result<String, String> {
     let status = |message: &str| send(RunEvent::RunStatus { message: message.into() });
 
     status("Finding Claude Code…");
@@ -325,6 +384,7 @@ async fn run_workflow(
 
     status("Fetching the pull request…");
     let credential_helper = github_cli::git_credential_helper().await?;
+    let repository_lock = checkout::lock_repository(&request.repository).await;
     let checkout = checkout::prepare(
         tools,
         data_dir,
@@ -334,6 +394,7 @@ async fn run_workflow(
         &request.base_ref,
     )
     .await?;
+    drop(repository_lock);
     send(RunEvent::CheckoutReady {
         worktree_path: checkout.path.to_string_lossy().into_owned(),
         head_sha: checkout.head_sha.clone(),
@@ -391,10 +452,10 @@ async fn run_workflow(
             StepOutcome::Failed => return Err(format!("Stopped because {} failed: {failure_reason}", step.skill_name)),
         }
     }
-    Ok(())
+    Ok(checkout.head_sha)
 }
 
-fn validate(request: &RunRequest) -> Result<(), String> {
+pub fn validate(request: &RunRequest) -> Result<(), String> {
     if !valid_repository(&request.repository) {
         return Err("This pull request's repository name is invalid.".into());
     }
@@ -422,12 +483,12 @@ fn valid_commit(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-fn valid_identifier(value: &str) -> bool {
+pub fn valid_identifier(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// Skill names become a `/name` prompt, so they must stay a single plain word.
-fn valid_skill_name(name: &str) -> bool {
+pub fn valid_skill_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && !name.starts_with(['-', ':'])
@@ -436,7 +497,7 @@ fn valid_skill_name(name: &str) -> bool {
 
 /// A conservative subset of git's ref name rules: the branch name ends up in a
 /// refspec and in the instructions Claude reads, so anything unusual is refused.
-fn valid_branch_name(name: &str) -> bool {
+pub fn valid_branch_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255
         && !name.starts_with(['-', '/', '.'])
