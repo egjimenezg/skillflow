@@ -26,6 +26,8 @@ export function useWorkflow(pullRequestKey: PullRequestKey) {
       moveInSequence: (nodeId: string, direction: SequenceDirection) => apply({ type: "moveInSequence", nodeId, direction }),
       setNodeKind: (nodeId: string, kind: SkillKind) => apply({ type: "setNodeKind", nodeId, kind }),
       tidyLayout: () => apply({ type: "tidyLayout" }),
+      /** Replaces the graph with a copy of `workflow`, such as a template's. */
+      replaceWith: (workflow: Workflow) => apply({ type: "replace", workflow: structuredClone(workflow) }),
     };
   }, [change, pullRequestKey]);
 

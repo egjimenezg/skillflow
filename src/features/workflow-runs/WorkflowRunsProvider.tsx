@@ -7,7 +7,7 @@ import { pullRequestKey } from "../pull-requests/identity";
 import { executionOrder } from "../workflows/model/graph";
 import type { PullRequestKey, Workflow } from "../workflows/types";
 import { checkoutSha, plannedFindings, workflowRunsReducer, type WorkflowRunsAction, type WorkflowRunsState } from "./runsReducer";
-import type { FindingApplication, WorkflowRun } from "./types";
+import type { FindingApplication, RunStep, WorkflowRun } from "./types";
 
 /** The pull request a run works on, and the account whose token fetches it. */
 export type RunTarget = { pullRequest: PullRequest; accountId: number };
@@ -22,28 +22,31 @@ export type WorkflowRunsContextValue = {
 /** Read it through the hooks in `hooks/`, not directly. */
 export const WorkflowRunsContext = createContext<WorkflowRunsContextValue | null>(null);
 
-function newRun(key: PullRequestKey, workflow: Workflow): WorkflowRun {
+/** A run about to start, with every step waiting. */
+export function newRun({ id, pullRequestKey, steps, startedByWatch = null }: {
+  id: string;
+  pullRequestKey: PullRequestKey;
+  steps: Pick<RunStep, "nodeId" | "skillName" | "kind">[];
+  startedByWatch?: WorkflowRun["startedByWatch"];
+}): WorkflowRun {
   return {
-    id: crypto.randomUUID(),
-    pullRequestKey: key,
+    id,
+    pullRequestKey,
     startedAt: new Date().toISOString(),
     finishedAt: null,
     statusMessage: "Starting…",
     worktreePath: null,
     headSha: null,
     error: null,
-    steps: executionOrder(workflow).map((nodeId) => {
-      const node = workflow.nodes[nodeId];
-      return {
-        nodeId, skillName: node.skillName, kind: node.kind,
-        status: "waiting", summary: null, sessionId: null, activity: [], costUsd: null,
-      };
-    }),
+    steps: steps.map(({ nodeId, skillName, kind }) => ({
+      nodeId, skillName, kind, status: "waiting", summary: null, sessionId: null, activity: [], costUsd: null,
+    })),
     findings: [],
     reviews: {},
     application: null,
     lastPush: null,
     publishedIn: {},
+    startedByWatch,
   };
 }
 
@@ -75,7 +78,11 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
 
   const startRun = useCallback(({ pullRequest, accountId }: RunTarget, workflow: Workflow) => {
     const key = pullRequestKey(pullRequest);
-    const run = newRun(key, workflow);
+    const run = newRun({
+      id: crypto.randomUUID(),
+      pullRequestKey: key,
+      steps: executionOrder(workflow).map((nodeId) => workflow.nodes[nodeId]).map(({ id, skillName, kind }) => ({ nodeId: id, skillName, kind })),
+    });
     const progress = (event: RunEvent) =>
       dispatch({ type: "runProgressed", pullRequestKey: key, runId: run.id, event, receivedAt: new Date().toISOString() });
 

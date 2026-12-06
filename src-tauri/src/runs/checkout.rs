@@ -5,10 +5,13 @@
 //! share that worktree, so a review step sees the edits of the transform step
 //! before it. Starting a new run for the same pull request replaces it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tokio::process::Command;
+use tokio::sync::OwnedMutexGuard;
 
 use crate::environment::Tools;
 use crate::github::with_detail;
@@ -65,6 +68,21 @@ fn pull_ref(pull_number: u64) -> String {
     format!("refs/skillflow/pull/{pull_number}")
 }
 
+/// Held while a pull request's checkout is set up. Checkouts of one repository
+/// share its bare repository, so fetching into it and adding or removing its
+/// worktrees take turns; once a checkout is ready, the lock is released and
+/// runs in the same repository go on side by side.
+pub async fn lock_repository(repository: &str) -> OwnedMutexGuard<()> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let lock = {
+        let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        locks.entry(repository.to_string()).or_default().clone()
+    };
+    lock.lock_owned().await
+}
+
+/// Fetches the pull request and checks it out into its own worktree, replacing
+/// the previous one. Callers hold `lock_repository` around it.
 pub async fn prepare(
     tools: &Tools,
     data_dir: &Path,

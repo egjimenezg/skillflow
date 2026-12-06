@@ -1,7 +1,7 @@
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-import { ChevronRightIcon, LockIcon, PullIcon, SearchIcon, SkillIcon } from "./components/icons";
+import { ChevronRightIcon, LockIcon, PullIcon, SearchIcon, SkillIcon, WatchIcon } from "./components/icons";
 import type { ConnectedAccount } from "./features/accounts/types";
 import {
   authorFilters,
@@ -18,6 +18,8 @@ import { acceptsWorkflow, pullRequestKey } from "./features/pull-requests/identi
 import { PullRequestWorkspace } from "./features/pull-requests/PullRequestWorkspace";
 import { filterRepositories } from "./features/repositories/filters";
 import { SkillInventory } from "./features/skills/SkillInventory";
+import { useWatches } from "./features/watches/hooks/useWatches";
+import { WatchesPage } from "./features/watches/WatchesPage";
 import { emptyWorkflow, nodeCount } from "./features/workflows/model/graph";
 import { useWorkflows } from "./features/workflows/hooks/useWorkflows";
 import { relativeDate } from "./lib/date";
@@ -27,11 +29,25 @@ import {
   connectGitHubCliAccount,
   disconnectGitHubAccount,
   listPullRequests,
+  restoreGitHubAccounts,
 } from "./lib/tauri/github";
-import type { ConnectionMethod, ConnectionResponse, PullRequest } from "./lib/tauri/types";
+import type { ConnectionMethod, ConnectionResponse, PullRequest, SavedAccount } from "./lib/tauri/types";
 import "./App.css";
 
-type View = "pull-requests" | "skills";
+type View = "pull-requests" | "skills" | "watches";
+
+/** A saved account that didn't reconnect at launch, and why. */
+type StaleAccount = { account: SavedAccount; reason: string };
+
+function connectedAccount(response: ConnectionResponse, selectedRepositories: string[]): ConnectedAccount {
+  const availableNames = new Set(response.repositories.map((repository) => repository.full_name));
+  return {
+    ...response.account,
+    repositories: response.repositories,
+    selectedRepositories: selectedRepositories.filter((name) => availableNames.has(name)),
+    connectedWith: response.connectedWith,
+  };
+}
 
 function App() {
   const [view, setView] = useState<View>("pull-requests");
@@ -49,7 +65,32 @@ function App() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState("");
   const [openedPullRequest, setOpenedPullRequest] = useState<PullRequest | null>(null);
+  const [staleAccounts, setStaleAccounts] = useState<StaleAccount[]>([]);
+  const [reconnecting, setReconnecting] = useState<StaleAccount | null>(null);
   const workflows = useWorkflows();
+  const { startedRuns } = useWatches();
+
+  // Accounts saved at earlier launches. Rust reconnects them once per launch,
+  // so a second call (React's strict mode) gets the same answer.
+  useEffect(() => {
+    let cancelled = false;
+    restoreGitHubAccounts()
+      .then((restored) => {
+        if (cancelled) return;
+        const connected = restored.flatMap((entry) => entry.status === "connected" ? [connectedAccount(entry, [])] : []);
+        setStaleAccounts(restored.flatMap((entry) => entry.status === "needsReconnecting" ? [{ account: entry.account, reason: entry.reason }] : []));
+        if (!connected.length) return;
+        setAccounts((current) => [...current, ...connected.filter((account) => !current.some((existing) => existing.id === account.id))]);
+        setActiveAccountId((current) => current ?? connected[0].id);
+        setShowConnect(false);
+      })
+      .catch((reason) => {
+        if (!cancelled) setError(commandErrorMessage(reason, "The saved accounts couldn't be read."));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const activeAccount = accounts.find((account) => account.id === activeAccountId) ?? null;
   const visibleRepositories = useMemo(
@@ -89,13 +130,9 @@ function App() {
     try {
       const result = await connect();
       const existing = accounts.find((account) => account.id === result.account.id);
-      const availableNames = new Set(result.repositories.map((repository) => repository.full_name));
-      const connected: ConnectedAccount = {
-        ...result.account,
-        repositories: result.repositories,
-        selectedRepositories: existing?.selectedRepositories.filter((name) => availableNames.has(name)) ?? [],
-        connectedWith: result.connectedWith,
-      };
+      const connected = connectedAccount(result, existing?.selectedRepositories ?? []);
+      setStaleAccounts((current) => current.filter((stale) => stale.account.id !== connected.id));
+      setReconnecting(null);
       setAccounts((current) => [...current.filter((account) => account.id !== connected.id), connected]);
       setActiveAccountId(connected.id);
       setTokenInput("");
@@ -125,8 +162,9 @@ function App() {
     if (!activeAccount) return;
     try {
       await disconnectGitHubAccount(activeAccount.id);
-    } catch {
-      // The token is dropped when the app closes regardless; clear the UI anyway.
+    } catch (reason) {
+      setError(commandErrorMessage(reason, "The account couldn't be disconnected."));
+      return;
     }
     const remaining = accounts.filter((account) => account.id !== activeAccount.id);
     setAccounts(remaining);
@@ -200,6 +238,7 @@ function App() {
   // that read `activeAccount` still test it inline so it narrows to non-null.
   const showingPullRequests = view === "pull-requests";
   const showingSkills = view === "skills";
+  const showingWatches = view === "watches";
   const showWorkspace = showingPullRequests && Boolean(openedPullRequest);
   const showingPullRequestList = showingPullRequests && !openedPullRequest;
   const showConnectForm = showingPullRequestList && showConnect;
@@ -216,13 +255,25 @@ function App() {
           <p className="nav-heading">Workspace</p>
           <button className={`nav-item ${view === "pull-requests" ? "active" : ""}`} onClick={() => setView("pull-requests")} type="button"><PullIcon />Pull requests</button>
           <button className={`nav-item ${view === "skills" ? "active" : ""}`} onClick={() => setView("skills")} type="button"><SkillIcon />Skills</button>
-          {accounts.length > 0 && <p className="nav-heading accounts-heading">Accounts</p>}
+          <button className={`nav-item ${view === "watches" ? "active" : ""}`} onClick={() => setView("watches")} type="button"><WatchIcon />Watches</button>
+          {(accounts.length > 0 || staleAccounts.length > 0) && <p className="nav-heading accounts-heading">Accounts</p>}
           {accounts.map((account) => (
             <button className={`account-nav ${account.id === activeAccountId ? "active" : ""}`} key={account.id} onClick={() => selectAccount(account.id)} type="button">
               <img alt="" src={account.avatar_url} /><span><strong>{account.name || account.login}</strong><small>@{account.login}</small></span>
             </button>
           ))}
-          <button className="add-account-nav" onClick={() => { setShowConnect(true); setError(""); }} type="button"><span>+</span>Add account</button>
+          {staleAccounts.map((stale) => (
+            <button
+              className="account-nav stale"
+              key={stale.account.id}
+              onClick={() => { setView("pull-requests"); setOpenedPullRequest(null); setReconnecting(stale); setShowConnect(true); setError(""); }}
+              title={stale.reason}
+              type="button"
+            >
+              <img alt="" src={stale.account.avatarUrl} /><span><strong>{stale.account.name || stale.account.login}</strong><small>Needs reconnecting</small></span>
+            </button>
+          ))}
+          <button className="add-account-nav" onClick={() => { setReconnecting(null); setShowConnect(true); setError(""); }} type="button"><span>+</span>Add account</button>
         </nav>
         <div className="sidebar-footer"><span className={accounts.length ? "status-dot" : "status-dot idle"} />{accounts.length} account{accounts.length === 1 ? "" : "s"} connected</div>
       </aside>
@@ -231,6 +282,8 @@ function App() {
         <header className="page-header">
           {showingSkills
             ? <div><p className="eyebrow">LOCAL</p><h1>Skills</h1><p className="page-description">Read the skills available to build flows from.</p></div>
+            : showingWatches
+            ? <div><p className="eyebrow">AUTOMATION</p><h1>Review watches</h1><p className="page-description">Run a workflow template on the pull requests waiting on your review, on a schedule.</p></div>
             : <div><p className="eyebrow">GITHUB</p><h1>Pull requests</h1><p className="page-description">{showWorkspace ? "Assign skills to this pull request and review what they find." : "Choose the repositories that belong in this view."}</p></div>}
           {showingPullRequests && activeAccount && <div className="account-badge"><img alt="" src={activeAccount.avatar_url} /><span><strong>{activeAccount.name || activeAccount.login}</strong><small>@{activeAccount.login}{activeAccount.connectedWith === "githubCli" && " · via GitHub CLI"}</small></span></div>}
         </header>
@@ -239,7 +292,8 @@ function App() {
           <section className="connection-card" aria-labelledby="connect-title">
             <div className="connection-copy">
               <div className="github-mark" aria-hidden="true">GH</div>
-              <div><h2 id="connect-title">Connect a GitHub account</h2><p>Use a fine-grained token with read access to Metadata and Pull requests, and Skillflow&rsquo;s native layer holds it, never this window, until the app closes. Or let the GitHub CLI make the calls with its own login, and Skillflow never holds a token at all. Either way, workflows check pull requests out with the GitHub CLI&rsquo;s login.</p></div>
+              <div><h2 id="connect-title">{reconnecting ? `Reconnect @${reconnecting.account.login}` : "Connect a GitHub account"}</h2>
+              {reconnecting && <p className="watch-warning">{reconnecting.reason}</p>}<p>Use a fine-grained token with read access to Metadata and Pull requests, and Skillflow&rsquo;s native layer holds it, never this window, until the app closes. Or let the GitHub CLI make the calls with its own login, and Skillflow never holds a token at all. Either way, workflows check pull requests out with the GitHub CLI&rsquo;s login.</p></div>
               {accounts.length > 0 && <button className="close-button" aria-label="Close account connection" onClick={() => setShowConnect(false)} type="button">×</button>}
             </div>
             <form className="token-form" onSubmit={connectWithToken}>
@@ -308,10 +362,11 @@ function App() {
               {visiblePullRequests.length ? visiblePullRequests.map((pr) => {
                 const status = pullRequestStatus(pr);
                 const assignedSkills = nodeCount(workflows[pullRequestKey(pr)] ?? emptyWorkflow);
+                const watchedRun = startedRuns.get(pullRequestKey(pr));
                 return (
                   <button className="pr-row" key={pr.id} onClick={() => openPullRequest(pr)} title={acceptsWorkflow(pr) ? "Configure this pull request's skill workflow" : "Open on GitHub"} type="button">
                     <div className={`pr-status ${status}`}><PullIcon size={18} /></div>
-                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}{assignedSkills > 0 && <span className="workflow-badge">{assignedSkills} skill{assignedSkills === 1 ? "" : "s"}</span>}</div><p>{pr.repository_full_name} · #{pr.number} · <span className="pr-author"><img alt="" src={pr.user.avatar_url} />{isAuthoredBy(pr, viewerLogin) ? "you" : `@${pr.user.login}`}</span> · opened {relativeDate(pr.created_at)}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
+                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}{assignedSkills > 0 && <span className="workflow-badge">{assignedSkills} skill{assignedSkills === 1 ? "" : "s"}</span>}{watchedRun && <span className={`watch-badge ${watchedRun.state}`} title={`A review watch ran ${watchedRun.templateName ?? "a template"} on it ${relativeDate(watchedRun.startedAt)}`}><WatchIcon size={10} />Watch</span>}</div><p>{pr.repository_full_name} · #{pr.number} · <span className="pr-author"><img alt="" src={pr.user.avatar_url} />{isAuthoredBy(pr, viewerLogin) ? "you" : `@${pr.user.login}`}</span> · opened {relativeDate(pr.created_at)}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
                     <span className={`state-label ${status}`}><span />{status}</span>
                     <span className="updated">Updated {relativeDate(pr.updated_at)}</span>
                     <ChevronRightIcon />
@@ -327,6 +382,7 @@ function App() {
           <PullRequestWorkspace accountId={activeAccount.id} key={pullRequestKey(openedPullRequest)} onBack={() => setOpenedPullRequest(null)} pullRequest={openedPullRequest} />
         )}
         {showingSkills && <SkillInventory searchIcon={<SearchIcon />} />}
+        {showingWatches && <WatchesPage accounts={accounts} />}
       </main>
     </div>
   );

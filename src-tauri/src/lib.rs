@@ -1,53 +1,33 @@
+mod accounts;
 mod environment;
 mod github;
 mod github_cli;
 mod runs;
 mod skills;
+mod store;
+mod templates;
+mod watches;
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Value};
+use chrono::Utc;
+use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
+use accounts::{Accounts, Restoration, RestoredAccount, SavedAccount, SavedAccountsFile};
 use github::GitHubAccess;
+use runs::history::RunHistoryFile;
 use skills::Inventory;
+use templates::TemplatesFile;
+use watches::{WatchRuntime, WatchesFile};
 
-/// How each connected account reaches GitHub. A token never crosses the IPC
-/// bridge: the webview receives only the numeric account id and sends it back
-/// to address this entry, so a compromised frontend cannot read or exfiltrate it.
-#[derive(Default)]
-pub(crate) struct Accounts(Mutex<HashMap<u64, GitHubAccess>>);
-
-impl Accounts {
-    /// Copies out what a request needs. The lock is released before any await,
-    /// so a slow GitHub call never blocks another command.
-    pub(crate) fn access(&self, account_id: u64) -> Result<GitHubAccess, String> {
-        let accounts = self
-            .0
-            .lock()
-            .map_err(|_| "The account store is unavailable.".to_string())?;
-        accounts
-            .get(&account_id)
-            .cloned()
-            .ok_or_else(|| "Connect a GitHub account first.".to_string())
-    }
-
-    fn insert(&self, account_id: u64, access: GitHubAccess) -> Result<(), String> {
-        self.0
-            .lock()
-            .map_err(|_| "The account store is unavailable.".to_string())?
-            .insert(account_id, access);
-        Ok(())
-    }
-
-    fn remove(&self, account_id: u64) -> Result<(), String> {
-        self.0
-            .lock()
-            .map_err(|_| "The account store is unavailable.".to_string())?
-            .remove(&account_id);
-        Ok(())
-    }
+/// A new id for something Skillflow creates, such as a watch or a run it
+/// starts. Fits `runs::valid_identifier`.
+pub(crate) fn new_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_nanos()).unwrap_or_default();
+    format!("{nanos:x}-{:x}-{:x}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
 pub(crate) fn valid_repository(repository: &str) -> bool {
@@ -66,38 +46,47 @@ pub(crate) fn valid_repository(repository: &str) -> bool {
 }
 
 #[tauri::command]
-async fn connect_github_account(token: String, accounts: State<'_, Accounts>) -> Result<Value, String> {
+async fn connect_github_account(
+    token: String,
+    accounts: State<'_, Accounts>,
+    saved: State<'_, SavedAccountsFile>,
+) -> Result<Value, String> {
     if token.trim().is_empty() {
         return Err("Enter a fine-grained personal access token.".into());
     }
-    connect(GitHubAccess::Token(token.trim().to_string()), &accounts).await
+    connect(GitHubAccess::Token(token.trim().to_string()), &accounts, &saved).await
 }
 
 /// Connects the account the GitHub CLI is logged in to. Every later call for
 /// it goes through `gh`, which keeps its own credentials.
 #[tauri::command]
-async fn connect_github_cli_account(accounts: State<'_, Accounts>) -> Result<Value, String> {
-    connect(GitHubAccess::GitHubCli, &accounts).await
+async fn connect_github_cli_account(accounts: State<'_, Accounts>, saved: State<'_, SavedAccountsFile>) -> Result<Value, String> {
+    connect(GitHubAccess::GitHubCli, &accounts, &saved).await
 }
 
-/// Checks the account works, keeps how to reach it, and returns the account
-/// with its repositories. `connectedWith` tells the webview how, never a token.
-async fn connect(access: GitHubAccess, accounts: &Accounts) -> Result<Value, String> {
-    let account = github::get(&access, "user").await?;
-    let repositories = github::get_all(
-        &access,
-        "user/repos?affiliation=owner,collaborator,organization_member&visibility=all&sort=updated&direction=desc&per_page=100",
-    )
-    .await?;
+/// Checks the account works, keeps how to reach it, saves who it is (never a
+/// token) to reconnect at the next launch, and returns it with its repositories.
+async fn connect(access: GitHubAccess, accounts: &Accounts, saved: &SavedAccountsFile) -> Result<Value, String> {
+    let method = access.clone();
+    let connected = accounts::connection(access, accounts).await?;
+    if let RestoredAccount::Connected { account, .. } = &connected {
+        if let Some(account) = SavedAccount::from_user(account, &method) {
+            accounts::remember(saved, account)?;
+        }
+    }
+    Ok(connected.into_response())
+}
 
-    let account_id = account
-        .get("id")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "GitHub returned an account without an id.".to_string())?;
-    let connected_with = access.method_name();
-    accounts.insert(account_id, access)?;
-
-    Ok(json!({ "account": account, "repositories": repositories, "connectedWith": connected_with }))
+/// The accounts saved at earlier launches: connected again when the GitHub
+/// CLI still has their login, or marked as needing to be reconnected.
+#[tauri::command]
+async fn restore_github_accounts(
+    restoration: State<'_, Restoration>,
+    saved: State<'_, SavedAccountsFile>,
+    accounts: State<'_, Accounts>,
+) -> Result<Vec<RestoredAccount>, String> {
+    saved.read()?;
+    Ok(restoration.get(&saved, &accounts).await)
 }
 
 /// Lists the skills in the user's `~/.claude/skills` and in their enabled plugins.
@@ -113,10 +102,16 @@ async fn read_skill_inventory(app: AppHandle) -> Result<Inventory, String> {
     skills::read_inventory(&skills::user_skills_directory(&home), &home.join(".claude"))
 }
 
-/// Forgets a connected account and, for a token account, its token.
+/// Forgets a connected account: its token, if it has one, and that it should
+/// reconnect at the next launch. Watches that use it stay, and say so.
 #[tauri::command]
-fn disconnect_github_account(account_id: u64, accounts: State<'_, Accounts>) -> Result<(), String> {
-    accounts.remove(account_id)
+fn disconnect_github_account(
+    account_id: u64,
+    accounts: State<'_, Accounts>,
+    saved: State<'_, SavedAccountsFile>,
+) -> Result<(), String> {
+    accounts.remove(account_id)?;
+    accounts::forget(&saved, account_id)
 }
 
 /// Lists every pull request in the given repositories, whoever opened it.
@@ -162,11 +157,25 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Accounts::default())
+        .manage(Restoration::default())
         .manage(runs::ActiveRuns::default())
+        .manage(WatchRuntime::default())
+        .setup(|app| {
+            let data_dir = runs::data_dir(app.handle())?;
+            app.manage(SavedAccountsFile::load(data_dir.join("accounts.json")));
+            app.manage(TemplatesFile::load(data_dir.join("templates.json")));
+            app.manage(RunHistoryFile::load(data_dir.join("run-history.json")));
+            let watches = WatchesFile::load(data_dir.join("watches.json"));
+            watches::interrupt_unfinished(&watches, Utc::now());
+            app.manage(watches);
+            watches::scheduler::spawn(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             connect_github_account,
             connect_github_cli_account,
             disconnect_github_account,
+            restore_github_accounts,
             read_skill_inventory,
             list_pull_requests,
             runs::start_workflow_run,
@@ -176,6 +185,17 @@ pub fn run() {
             runs::publish_findings_review,
             runs::push_checkout,
             runs::read_code_excerpts,
+            templates::list_workflow_templates,
+            templates::save_workflow_template,
+            templates::delete_workflow_template,
+            watches::list_watches,
+            watches::save_watch,
+            watches::set_watch_enabled,
+            watches::delete_watch,
+            watches::check_watch_now,
+            watches::set_pick_again,
+            watches::set_watch_run_limit,
+            watches::watch_screen_ready,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

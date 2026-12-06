@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { ConnectionResponse, PullRequest } from "./types";
+import type { ConnectionResponse, PullRequest, RestoredAccount } from "./types";
 
 /**
  * Wraps the GitHub commands. Command names are stringly typed against Rust, so
@@ -23,6 +23,16 @@ export async function connectGitHubCliAccount(): Promise<ConnectionResponse> {
   return invoke<ConnectionResponse>("connect_github_cli_account");
 }
 
+/**
+ * The accounts saved at earlier launches. Rust reconnects those connected
+ * with the GitHub CLI if `gh` is still logged in as them; the rest need
+ * reconnecting, with the reason. Done once per launch.
+ */
+export async function restoreGitHubAccounts(): Promise<RestoredAccount[]> {
+  return invoke<RestoredAccount[]>("restore_github_accounts");
+}
+
+/** Forgets the account, and stops reconnecting it at launch. */
 export async function disconnectGitHubAccount(accountId: number): Promise<void> {
   return invoke("disconnect_github_account", { accountId });
 }

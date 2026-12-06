@@ -4,7 +4,7 @@ import type { ConnectionMethod, GitHubUser, Repository } from "../../lib/tauri/t
  * A connected account plus the local state Skillflow keeps alongside it.
  *
  * Deliberately holds no token: credentials live in Rust (`Accounts` state in
- * `src-tauri/src/lib.rs`) and are addressed by account id, so they never enter
+ * `src-tauri/src/accounts.rs`) and are addressed by account id, so they never enter
  * webview memory or cross the IPC bridge.
  */
 export type ConnectedAccount = GitHubUser & {
