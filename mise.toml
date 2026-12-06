@@ -1,0 +1,7 @@
+# The tools that build Skillflow; `mise install` installs them. The tools the
+# app runs (gh and claude) are installed globally instead, with
+# `mise use -g gh claude`: the app looks them up on PATH outside this folder.
+# Git and the Xcode Command Line Tools come from the system: `xcode-select --install`.
+[tools]
+node = "lts"   # 22.12 or later
+rust = "stable"
