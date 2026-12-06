@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 
-import { SearchIcon } from "../../../components/icons";
-import type { Skill } from "../../../lib/tauri/types";
-import { filterSkills } from "../../skills/filters";
-import { useSharedSkillInventory } from "../../skills/hooks/useSharedSkillInventory";
-import { inferSkillKind, skillKindLabels } from "../model/skillKind";
-import type { Workflow } from "../model/types";
+import { SearchIcon } from "../../components/icons";
+import type { Skill } from "../../lib/tauri/types";
+import { filterSkills } from "../skills/filters";
+import { useSharedSkillInventory } from "../skills/hooks/useSharedSkillInventory";
+import { inferSkillKind, skillKindLabels } from "./model/skillKind";
+import type { Workflow } from "./types";
 
 function assignmentCounts(workflow: Workflow) {
   const counts = new Map<string, number>();

@@ -1,4 +1,4 @@
-import type { PullRequestKey } from "../workflows/model/types";
+import type { PullRequestKey } from "../workflows/types";
 import type {
   ApplicationEvent, Finding, FindingApplication, FindingDecision, FindingPlan, FindingReview, PushedCommit, RunEvent,
   RunStep, WorkflowRun,

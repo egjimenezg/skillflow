@@ -280,3 +280,58 @@ fn runs_real_steps_against_a_scratch_repository() {
     println!("worktree changes after the transform step:\n{}", String::from_utf8_lossy(&diff.stdout));
     std::fs::remove_dir_all(&repository).unwrap();
 }
+
+/// Runs a real review of a bug that spans two files and prints each finding's
+/// trace, with your installed `claude` (it costs money):
+/// `cargo test traces_a_real_cross_file_bug -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn traces_a_real_cross_file_bug() {
+    use std::process::Command;
+
+    let repository = std::env::temp_dir().join(format!("skillflow-trace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repository);
+    std::fs::create_dir_all(&repository).unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git").arg("-C").arg(&repository).args(args).status().unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::write(repository.join("stats.py"), "def average(values):\n    return sum(values) / len(values)\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "base"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    std::fs::write(
+        repository.join("report.py"),
+        "from stats import average\n\n\ndef summary(orders):\n    paid = [order.total for order in orders if order.paid]\n    return f\"Average paid order: {average(paid):.2f}\"\n",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "add an order summary"]);
+
+    let context = StepContext { run_id: "trace", repository: "octo/app", pull_number: 1, base_ref: "main" };
+    let report = |progress: super::StepProgress| {
+        if let super::StepProgress::Activity(text) = progress {
+            println!("  · {text}");
+        }
+    };
+    tauri::async_runtime::block_on(async {
+        let tools = &crate::environment::tools().await.unwrap();
+        let commands = super::available_commands(tools, &repository).await.unwrap();
+        let (_cancel, mut cancelled) = tokio::sync::watch::channel(false);
+        let command = resolve_command(&commands, "code-review").unwrap();
+        let step = RunStepRequest { node_id: "review".into(), skill_name: "code-review".into(), kind: SkillKind::Review };
+        let result = super::run_step(tools, &repository, command, &step, &context, &mut cancelled, &report).await;
+        println!("=> {:?} ${:?}: {}", result.outcome, result.cost_usd, result.summary);
+        for finding in &result.findings {
+            println!("[{:?}] {}:{} {}", finding.severity, finding.file, finding.line, finding.title);
+            for (index, step) in finding.trace.iter().enumerate() {
+                println!("    {}. {}:{} {}", index + 1, step.file, step.line, step.note);
+            }
+        }
+        assert_eq!(result.outcome, StepOutcome::Succeeded);
+    });
+    std::fs::remove_dir_all(&repository).unwrap();
+}

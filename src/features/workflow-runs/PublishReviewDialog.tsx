@@ -27,8 +27,8 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
       repository: pullRequest.repository_full_name,
       baseRef: pullRequest.base.ref,
       headSha: run.headSha ?? "",
-      findings: findings.map(({ id, skillName, severity, category, title, explanation, file, line, suggestedChange }) =>
-        ({ id, skillName, severity, category, title, explanation, file, line, suggestedChange })),
+      findings: findings.map(({ id, skillName, severity, category, title, explanation, file, line, suggestedChange, trace }) =>
+        ({ id, skillName, severity, category, title, explanation, file, line, suggestedChange, trace })),
     })
       .then((drafted) => {
         if (!current) return;

@@ -1,9 +1,9 @@
-import { executionStages, isSequential } from "../model/graph";
+import { executionStages, isSequential } from "./model/graph";
 import { SkillKindToggle } from "./SkillKindToggle";
 import { SkillPicker } from "./SkillPicker";
-import type { Workflow, WorkflowNode } from "../model/types";
-import { useMissingSkillNodes } from "../hooks/useMissingSkillNodes";
-import type { WorkflowActions } from "../hooks/useWorkflow";
+import type { Workflow, WorkflowNode } from "./types";
+import { useMissingSkillNodes } from "./hooks/useMissingSkillNodes";
+import type { WorkflowActions } from "./hooks/useWorkflow";
 
 function StepRow({ node, stepNumber, isFirst, isLast, reorderable, missing, actions }: {
   node: WorkflowNode;

@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
-  ApplicationEvent, ApplyRequest, DraftRequest, PublishedReview, PushedCommit, PushRequest, ReviewDraft, RunEvent,
+  ApplicationEvent, ApplyRequest, CodeExcerpt, DraftRequest, PublishedReview, PushedCommit, PushRequest, ReviewDraft, RunEvent,
   RunRequest,
 } from "./types";
 
@@ -30,6 +30,20 @@ export async function startFindingApplication(
   const channel = new Channel<ApplicationEvent>();
   channel.onmessage = onEvent;
   return invoke("start_finding_application", { request, onEvent: channel });
+}
+
+/**
+ * The lines around each location, as they are in `commit` (the commit the
+ * review saw), one excerpt per location in order. A location that can't be
+ * shown comes back with `unavailable` set rather than failing the call.
+ * @throws When the pull request was never checked out, or git can't run.
+ */
+export async function readCodeExcerpts(
+  repository: string,
+  commit: string,
+  locations: { file: string; line: number }[],
+): Promise<CodeExcerpt[]> {
+  return invoke("read_code_excerpts", { request: { repository, commit, locations } });
 }
 
 /**

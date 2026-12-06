@@ -140,7 +140,8 @@ pub fn report_arguments(session_id: &str, context: &StepContext) -> Vec<String> 
 }
 
 const REPORT_PROMPT: &str = "Report every finding from your review above through the structured output tool, exactly \
-     as you found them, with file paths relative to the repository root. Report an empty list if there were none.";
+     as you found them, with file paths relative to the repository root. For a finding about how the code behaves, \
+     include the steps that lead to it as its trace. Report an empty list if there were none.";
 
 fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
     let mut arguments = session_arguments(prompt, step_instructions(kind, context));
@@ -201,7 +202,8 @@ fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
     let task = match kind {
         SkillKind::Review => {
             "Report every finding through the structured output, with file paths relative to the repository root. \
-             Include a suggestedChange only when the fix is clear. Don't edit files."
+             Include a suggestedChange only when the fix is clear. For a finding about how the code behaves, \
+             fill its trace with the few steps that lead to the problem, ending where it goes wrong. Don't edit files."
         }
         SkillKind::Transform => {
             "Edit files in place to apply the skill. Don't commit, push or open pull requests. \

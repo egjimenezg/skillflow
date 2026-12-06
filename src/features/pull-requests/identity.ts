@@ -1,5 +1,5 @@
 import type { PullRequest } from "../../lib/tauri/types";
-import type { PullRequestKey } from "../workflows/model/types";
+import type { PullRequestKey } from "../workflows/types";
 
 export function pullRequestKey(pullRequest: PullRequest): PullRequestKey {
   return `${pullRequest.repository_full_name}#${pullRequest.number}` as PullRequestKey;

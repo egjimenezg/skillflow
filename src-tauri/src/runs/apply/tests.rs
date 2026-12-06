@@ -14,6 +14,7 @@ fn finding(id: &str) -> FindingToApply {
         file: "src/list.rs".into(),
         line: 12,
         suggested_change: None,
+        trace: Vec::new(),
     }
 }
 

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { useSharedSkillInventory } from "../../skills/hooks/useSharedSkillInventory";
-import type { Workflow } from "../model/types";
+import type { Workflow } from "../types";
 
 /** Ids of nodes whose skill is no longer in `~/.claude/skills` (after a rescan, say). */
 export function useMissingSkillNodes(workflow: Workflow) {

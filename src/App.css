@@ -330,6 +330,23 @@ input::placeholder { color: #a9abb0; }
 .diff-line.added { background: rgba(84,180,105,.16); color: #a8e6b4; }
 .diff-line.removed { background: rgba(214,92,92,.16); color: #f0b0b0; }
 .diff-line.hunk { color: #8fa8d8; }
+
+/* Code excerpts and failure traces */
+.code-excerpt { background: #f7f7f5; border: 1px solid #ececea; border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.65; margin: 4px 0 0; overflow-x: auto; padding: 6px 0; }
+.code-line { display: flex; padding-right: 12px; white-space: pre; }
+.code-line.target { background: #fff7d6; box-shadow: inset 3px 0 0 #e2b93b; }
+.code-line.target.failing { background: #fdecec; box-shadow: inset 3px 0 0 #d65c5c; }
+.line-number { color: #a3a5aa; flex: 0 0 42px; padding-right: 12px; text-align: right; user-select: none; }
+.line-text { color: #2a2c31; }
+.excerpt-unavailable { align-items: center; color: #8a8c91; display: flex; font-size: 11px; gap: 6px; margin: 4px 0 0; }
+.failure-trace { margin: 4px 0 14px; }
+.failure-trace ol { list-style: none; margin: 6px 0 0; padding: 0; }
+.failure-trace li { display: flex; gap: 10px; padding-bottom: 14px; position: relative; }
+.failure-trace li:not(:last-child)::before { background: #dcdde0; bottom: 0; content: ""; left: 10px; position: absolute; top: 24px; width: 2px; }
+.trace-marker { align-items: center; background: #eef0f4; border-radius: 50%; color: #4b4e55; display: flex; flex: 0 0 22px; font-size: 10px; font-weight: 700; height: 22px; justify-content: center; }
+.failure-trace li.failing .trace-marker { background: #d65c5c; color: #fff; }
+.trace-step { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
+.trace-note { font-size: 11.5px; margin: 2px 0 0; }
 .no-suggestion { background: #fafaf8; border: 1px dashed #e0e0dc; border-radius: 8px; color: #85878b; font-size: 11px; margin: 16px 0 0; padding: 10px 12px; }
 .decision-bar { align-items: center; border-top: 1px solid #ecece8; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; margin-top: 20px; padding-top: 14px; }
 .decision-buttons { align-items: center; display: flex; gap: 6px; }

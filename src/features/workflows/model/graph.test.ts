@@ -16,7 +16,7 @@ import {
   ROW_SPACING,
   STAGE_SPACING,
 } from "./graph";
-import type { Workflow } from "./types";
+import type { Workflow } from "../types";
 
 function skillNode(id: string) {
   return { id, skillId: `/skills/${id}/SKILL.md`, skillName: id, kind: "transform" as const };

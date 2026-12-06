@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use super::checkout;
 use super::claude::{self, StepContext, StepProgress, Turn};
-use super::findings::{Severity, SuggestedChange};
+use super::findings::{Severity, SuggestedChange, TraceStep};
 use super::{valid_branch_name, valid_commit, valid_identifier, StepOutcome};
 use crate::environment::{self, Tools};
 use crate::valid_repository;
@@ -46,6 +46,9 @@ pub struct FindingToApply {
     pub file: String,
     pub line: u32,
     pub suggested_change: Option<SuggestedChange>,
+    /// How the problem comes about, when the review traced it.
+    #[serde(default)]
+    pub trace: Vec<TraceStep>,
 }
 
 /// Whether Claude addressed one finding (`FindingResult` in `src/lib/tauri/types.ts`).
@@ -176,7 +179,8 @@ pub fn prompt(findings: &[FindingToApply]) -> String {
     let listed = serde_json::to_string_pretty(findings).unwrap_or_default();
     format!(
         "Address these review findings, which the user accepted. Each has an id, the file and line it refers to \
-         (line 0 means the whole file), what is wrong, and sometimes a suggested change.\n\n\
+         (line 0 means the whole file), what is wrong, and sometimes a suggested change and a trace of the steps \
+         that lead to the problem.\n\n\
          ```json\n{listed}\n```\n\n\
          When you're done, report on every finding id through the structured output: whether you addressed it, \
          and one sentence on what you changed or why you didn't."

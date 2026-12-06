@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { PullRequestKey } from "../workflows/model/types";
+import type { PullRequestKey } from "../workflows/types";
 import {
   ACTIVITY_LIMIT, checkoutSha, plannedFindings, totalCostUsd, workflowRunsReducer, type WorkflowRunsState,
 } from "./runsReducer";
@@ -19,6 +19,7 @@ const finding: Finding = {
   file: "src/loop.ts",
   line: 3,
   suggestedChange: null,
+  trace: [],
 };
 
 const receivedAt = "2026-12-02T10:01:00Z";

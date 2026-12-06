@@ -19,6 +19,19 @@ pub struct SuggestedChange {
     pub diff: String,
 }
 
+/// The most steps a finding's trace keeps.
+const MAX_TRACE_STEPS: usize = 8;
+
+/// One step on the way to a bug: a line of the pull request's version of a
+/// file, and what happens there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceStep {
+    pub file: String,
+    pub line: u32,
+    pub note: String,
+}
+
 /// A finding as the webview receives it (`Finding` in `src/lib/tauri/types.ts`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +46,9 @@ pub struct Finding {
     pub file: String,
     pub line: u32,
     pub suggested_change: Option<SuggestedChange>,
+    /// How the problem comes about, in the order the code runs, ending where
+    /// it goes wrong. Empty for findings that aren't about behaviour.
+    pub trace: Vec<TraceStep>,
 }
 
 /// A finding as Claude reports it, before the step's identity is attached.
@@ -46,6 +62,8 @@ struct ReportedFinding {
     file: String,
     line: u32,
     suggested_change: Option<SuggestedChange>,
+    #[serde(default)]
+    trace: Vec<TraceStep>,
 }
 
 #[derive(Deserialize)]
@@ -65,7 +83,7 @@ pub fn report_schema() -> String {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["severity", "category", "title", "explanation", "file", "line", "suggestedChange"],
+                    "required": ["severity", "category", "title", "explanation", "file", "line", "suggestedChange", "trace"],
                     "properties": {
                         "severity": {
                             "type": "string",
@@ -93,6 +111,23 @@ pub fn report_schema() -> String {
                                     }
                                 }
                             ]
+                        },
+                        "trace": {
+                            "type": "array",
+                            "maxItems": MAX_TRACE_STEPS,
+                            "description": "How the problem comes about: the few steps that lead to it, in the order the code runs, \
+                                ending at the line where it goes wrong. Empty when the finding isn't about how the code behaves, \
+                                such as naming or style.",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["file", "line", "note"],
+                                "properties": {
+                                    "file": { "type": "string", "description": "Path relative to the repository root" },
+                                    "line": { "type": "integer", "minimum": 1, "description": "Line in the pull request's version of the file" },
+                                    "note": { "type": "string", "description": "One short sentence: what happens on this line" }
+                                }
+                            }
                         }
                     }
                 }
@@ -126,8 +161,18 @@ pub fn from_structured_output(
             file: reported.file,
             line: reported.line,
             suggested_change: reported.suggested_change,
+            trace: usable_trace(reported.trace),
         })
         .collect())
+}
+
+/// Keeps the steps that name a line, up to the limit.
+fn usable_trace(trace: Vec<TraceStep>) -> Vec<TraceStep> {
+    trace
+        .into_iter()
+        .filter(|step| !step.file.trim().is_empty() && step.line > 0)
+        .take(MAX_TRACE_STEPS)
+        .collect()
 }
 
 #[cfg(test)]

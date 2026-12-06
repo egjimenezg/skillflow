@@ -7,9 +7,9 @@
  */
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 
-import type { StepStatus } from "../../workflow-runs/types";
-import { stageIndexByNode } from "../model/graph";
-import type { SkillKind, Workflow } from "../model/types";
+import type { StepStatus } from "../workflow-runs/types";
+import { stageIndexByNode } from "./model/graph";
+import type { SkillKind, Workflow } from "./types";
 
 export type SkillNodeData = {
   skillName: string;

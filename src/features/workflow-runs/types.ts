@@ -4,10 +4,10 @@
  * steps it ran, so editing the graph afterwards leaves its findings intact.
  */
 import type { Finding, FindingResult, PushedCommit, StepOutcome } from "../../lib/tauri/types";
-import type { PullRequestKey, SkillKind } from "../workflows/model/types";
+import type { PullRequestKey, SkillKind } from "../workflows/types";
 
 export type {
-  ApplicationEvent, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, SuggestedChange,
+  ApplicationEvent, CodeExcerpt, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, SuggestedChange, TraceStep,
 } from "../../lib/tauri/types";
 
 /** `skipped`: a step after a failed or cancelled one, which never started. */
