@@ -27,7 +27,7 @@ const receivedAt = "2026-12-02T10:01:00Z";
 function step(nodeId: string, overrides: Partial<RunStep> = {}): RunStep {
   return {
     nodeId, skillName: nodeId, kind: "review", status: "waiting",
-    summary: null, sessionId: null, activity: [], costUsd: null, ...overrides,
+    summary: null, sessionId: null, activity: [], costUsd: null, startedAt: null, finishedAt: null, ...overrides,
   };
 }
 
@@ -98,10 +98,21 @@ describe("workflowRunsReducer", () => {
       findings: state[pullRequestKey]?.findings,
       review: reviewOf(state),
     }).toEqual({
-      step: step("review", { skillName: "code-review", status: "succeeded", summary: "1 finding", costUsd: 0.2 }),
+      step: step("review", { skillName: "code-review", status: "succeeded", summary: "1 finding", costUsd: 0.2, finishedAt: receivedAt }),
       findings: [finding],
       review: { decision: "pending", plan: "later" },
     });
+  });
+
+  it("times each step from the events the screen receives", () => {
+    const waiting = stateWithRun({ steps: [step("review", { skillName: "code-review" })] });
+
+    const running = progress(waiting, { type: "stepStarted", nodeId: "review" });
+    const finished = progress(running, {
+      type: "stepFinished", nodeId: "review", status: "succeeded", summary: "", costUsd: 0.4, findings: [],
+    });
+
+    expect([running[pullRequestKey]?.steps[0].startedAt, finished[pullRequestKey]?.steps[0].finishedAt]).toEqual([receivedAt, receivedAt]);
   });
 
   it("ignores events from a run that has been replaced", () => {

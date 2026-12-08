@@ -46,6 +46,11 @@ export async function listPullRequests(params: {
 }
 
 /** Commands reject with a plain string; anything else is unexpected. */
+/** One pull request, shaped like those `listPullRequests` gives, such as one a review watch ran on. */
+export async function readPullRequest(params: { accountId: number; repository: string; number: number }): Promise<PullRequest> {
+  return invoke("read_pull_request", params);
+}
+
 export function commandErrorMessage(reason: unknown, fallback: string) {
   return typeof reason === "string" ? reason : fallback;
 }

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::runs::{self, SkillKind, MAX_STEPS};
 use crate::store::{JsonFile, Versioned};
@@ -68,6 +68,7 @@ pub struct Templates {
 }
 
 impl Versioned for Templates {
+    const CURRENT: u32 = 1;
     fn version(&self) -> u32 {
         self.version
     }
@@ -87,6 +88,8 @@ pub struct TemplateView {
     pub step_count: usize,
     /// The most one run of it can cost, at each step's budget cap.
     pub worst_case_cost_usd: f64,
+    /// The repositories of the watches that run it.
+    pub used_by: Vec<String>,
 }
 
 impl TemplateView {
@@ -97,7 +100,17 @@ impl TemplateView {
             .values()
             .map(|node| runs::worst_case_step_cost_usd(node.kind))
             .sum();
-        TemplateView { step_count: template.workflow.nodes.len(), worst_case_cost_usd, template }
+        TemplateView { step_count: template.workflow.nodes.len(), worst_case_cost_usd, used_by: Vec::new(), template }
+    }
+
+    /// Also lists the watches that run it.
+    pub fn used_by(mut self, watches: &[crate::watches::Watch]) -> Self {
+        self.used_by = watches
+            .iter()
+            .filter(|watch| watch.template_id == self.template.id)
+            .map(|watch| watch.repository.clone())
+            .collect();
+        self
     }
 }
 
@@ -212,10 +225,11 @@ pub fn execution_order(workflow: &Workflow) -> Result<Vec<&WorkflowNode>, String
 }
 
 #[tauri::command]
-pub fn list_workflow_templates(templates: State<'_, TemplatesFile>) -> Result<Vec<TemplateView>, String> {
+pub fn list_workflow_templates(templates: State<'_, TemplatesFile>, watches: State<'_, WatchesFile>) -> Result<Vec<TemplateView>, String> {
     let mut stored = templates.read()?.templates;
     stored.sort_by_key(|template| template.name.to_lowercase());
-    Ok(stored.into_iter().map(TemplateView::of).collect())
+    let watches = watches.read().map(|stored| stored.watches).unwrap_or_default();
+    Ok(stored.into_iter().map(|template| TemplateView::of(template).used_by(&watches)).collect())
 }
 
 #[tauri::command]
@@ -227,7 +241,8 @@ pub fn save_workflow_template(
     let template = save(&templates, draft, Utc::now())?;
     // Watches show their template's name and cost.
     watches::notify_changed(&app);
-    Ok(TemplateView::of(template))
+    let watches = app.state::<WatchesFile>().read().map(|stored| stored.watches).unwrap_or_default();
+    Ok(TemplateView::of(template).used_by(&watches))
 }
 
 /// Refused while a watch runs the template, so no watch is left without one.

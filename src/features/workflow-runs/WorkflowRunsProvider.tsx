@@ -5,9 +5,11 @@ import type { ApplicationEvent, PullRequest, RunEvent } from "../../lib/tauri/ty
 import { startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
 import { pullRequestKey } from "../pull-requests/identity";
 import { executionOrder } from "../workflows/model/graph";
-import type { PullRequestKey, Workflow } from "../workflows/types";
-import { checkoutSha, plannedFindings, workflowRunsReducer, type WorkflowRunsAction, type WorkflowRunsState } from "./runsReducer";
-import type { FindingApplication, RunStep, WorkflowRun } from "./types";
+import type { Workflow } from "../workflows/types";
+import {
+  checkoutSha, newRun, plannedFindings, workflowRunsReducer, type WorkflowRunsAction, type WorkflowRunsState,
+} from "./runsReducer";
+import type { FindingApplication, WorkflowRun } from "./types";
 
 /** The pull request a run works on, and the account whose token fetches it. */
 export type RunTarget = { pullRequest: PullRequest; accountId: number };
@@ -21,34 +23,6 @@ export type WorkflowRunsContextValue = {
 
 /** Read it through the hooks in `hooks/`, not directly. */
 export const WorkflowRunsContext = createContext<WorkflowRunsContextValue | null>(null);
-
-/** A run about to start, with every step waiting. */
-export function newRun({ id, pullRequestKey, steps, startedByWatch = null }: {
-  id: string;
-  pullRequestKey: PullRequestKey;
-  steps: Pick<RunStep, "nodeId" | "skillName" | "kind">[];
-  startedByWatch?: WorkflowRun["startedByWatch"];
-}): WorkflowRun {
-  return {
-    id,
-    pullRequestKey,
-    startedAt: new Date().toISOString(),
-    finishedAt: null,
-    statusMessage: "Starting…",
-    worktreePath: null,
-    headSha: null,
-    error: null,
-    steps: steps.map(({ nodeId, skillName, kind }) => ({
-      nodeId, skillName, kind, status: "waiting", summary: null, sessionId: null, activity: [], costUsd: null,
-    })),
-    findings: [],
-    reviews: {},
-    application: null,
-    lastPush: null,
-    publishedIn: {},
-    startedByWatch,
-  };
-}
 
 function newApplication(findingIds: string[]): FindingApplication {
   return {

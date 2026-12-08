@@ -1,16 +1,26 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { WatchIcon } from "../../components/icons";
 import { commandErrorMessage } from "../../lib/tauri/github";
 import { setWatchRunLimit } from "../../lib/tauri/watches";
 import type { ConnectedAccount } from "../accounts/types";
 import { useWatches } from "./hooks/useWatches";
+import { slotUsage } from "./model/watchSummaries";
 import { WatchCard } from "./WatchCard";
 import { WatchEditor } from "./WatchEditor";
+import type { OpenWorkspace } from "./WatchRunRow";
 
-/** Lists the review watches, with their checks, and creates or edits one. */
-export function WatchesPage({ accounts }: { accounts: ConnectedAccount[] }) {
+/** Lists the review watches, with their checks and the progress of their runs, and creates or edits one. */
+export function WatchesPage({ accounts, onOpen }: { accounts: ConnectedAccount[]; onOpen: OpenWorkspace }) {
   const { watches, maxParallelRuns, loaded, error } = useWatches();
+  const cards = useRef(new Map<string, HTMLElement>());
+  const usage = slotUsage(watches);
+  const slots = { inUse: usage.running, limit: maxParallelRuns ?? 0 };
+
+  function showFirstRunning() {
+    const watch = watches.find((each) => each.checks.some((check) => check.started.some((run) => run.state === "running" || run.state === "queued")));
+    if (watch) cards.current.get(watch.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [limitError, setLimitError] = useState("");
   const editedWatch = watches.find((watch) => watch.id === editing) ?? null;
@@ -28,7 +38,15 @@ export function WatchesPage({ accounts }: { accounts: ConnectedAccount[] }) {
   return (
     <section className="watches-page" aria-label="Review watches">
       <div className="watches-toolbar">
-        <p>Checks only run while Skillflow is open. A check missed while it was closed runs once at the next launch.</p>
+        <div>
+          <p>Checks only run while Skillflow is open. A check missed while it was closed runs once at the next launch.</p>
+          {(usage.running > 0 || usage.waiting > 0) && (
+            <button className="link-button runs-now" onClick={showFirstRunning} type="button">
+              <span className="spinner dark" />
+              {usage.running} running{usage.waiting > 0 && ` · ${usage.waiting} waiting for a slot`}{maxParallelRuns !== null && ` (${maxParallelRuns} at once)`}
+            </button>
+          )}
+        </div>
         {maxParallelRuns !== null && (
           <label className="run-limit">
             <span>Runs at once, all watches</span>
@@ -54,7 +72,18 @@ export function WatchesPage({ accounts }: { accounts: ConnectedAccount[] }) {
       )}
 
       {watches.map((watch) => (
-        <WatchCard accountConnected={connectedIds.has(watch.accountId)} key={watch.id} onEdit={() => setEditing(watch.id)} watch={watch} />
+        <WatchCard
+          accountConnected={connectedIds.has(watch.accountId)}
+          key={watch.id}
+          onEdit={() => setEditing(watch.id)}
+          onOpen={onOpen}
+          ref={(element) => {
+            if (element) cards.current.set(watch.id, element);
+            else cards.current.delete(watch.id);
+          }}
+          slots={slots}
+          watch={watch}
+        />
       ))}
     </section>
   );

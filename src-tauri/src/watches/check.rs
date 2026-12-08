@@ -12,9 +12,12 @@ use tokio::sync::Notify;
 
 use super::query::{self, Candidate};
 use super::selection::{self, Selection};
-use super::{notify_changed, AlreadyRan, Check, NotStarted, RunState, StartedRun, Trigger, Watch, WatchRuntime, WatchesFile, MAX_CHECKS_KEPT};
+use super::{
+    notify_changed, AlreadyRan, Check, NeedsAttention, NotStarted, RunState, StartedRun, Trigger, Watch, WatchRuntime, WatchesFile,
+    MAX_CHECKS_KEPT,
+};
 use crate::accounts::Accounts;
-use crate::runs::history::{RunHistoryFile, StartedBy};
+use crate::runs::history::{self, RunHistoryFile, StartedBy};
 use crate::runs::{self, ActiveRuns, RunEvent, RunRequest, RunStepRequest, StepOutcome};
 use crate::templates::{self, TemplatesFile, Workflow};
 
@@ -35,6 +38,7 @@ struct RunStarted {
     url: String,
     head_sha: String,
     base_ref: String,
+    template_id: String,
     template_name: String,
     /// The template's graph, so a pull request without a workflow can show the run on it.
     workflow: Workflow,
@@ -155,6 +159,7 @@ fn new_check(id: &str, trigger: Trigger) -> Check {
         started: Vec::new(),
         already_ran: Vec::new(),
         not_started: Vec::new(),
+        needs_attention: Vec::new(),
         left_for_next_check: 0,
     }
 }
@@ -169,11 +174,12 @@ async fn perform(app: &AppHandle, watch: &Watch, check_id: &str) {
         Err(error) => return update_check(app, &watch.id, check_id, |check| check.error = Some(error)),
     };
 
-    let planned: Vec<(Candidate, String)> = selection.start.iter().map(|candidate| (candidate.clone(), crate::new_id())).collect();
+    let planned: Vec<(Candidate, u32, String)> =
+        selection.start.iter().map(|(candidate, attempt)| (candidate.clone(), *attempt, crate::new_id())).collect();
     record_selection(app, watch, check_id, total, &selection, &planned);
 
     let mut handles = Vec::new();
-    for (candidate, run_id) in planned {
+    for (candidate, _, run_id) in planned {
         let context = BatchRun {
             app: app.clone(),
             watch: watch.clone(),
@@ -221,13 +227,14 @@ async fn choose(app: &AppHandle, watch: &Watch) -> Result<(usize, Selection), St
         watch.batch_size as usize,
         &watch.pick_again,
         |candidate| history.pull_requests.get(&key(candidate)).cloned(),
+        |candidate| history.watch_failures.get(&key(candidate)).cloned(),
         |candidate| active_runs.is_busy(&key(candidate)),
     );
     Ok((total, selection))
 }
 
-fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize, selection: &Selection, planned: &[(Candidate, String)]) {
-    let started_numbers: Vec<u64> = planned.iter().map(|(candidate, _)| candidate.number).collect();
+fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize, selection: &Selection, planned: &[(Candidate, u32, String)]) {
+    let started_numbers: Vec<u64> = planned.iter().map(|(candidate, _, _)| candidate.number).collect();
     saved(app.state::<WatchesFile>().update(|stored| {
         let Some(stored_watch) = stored.watches.iter_mut().find(|stored_watch| stored_watch.id == watch.id) else {
             return Ok(());
@@ -239,7 +246,7 @@ fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize
         check.waiting_on_review = Some(total);
         check.started = planned
             .iter()
-            .map(|(candidate, run_id)| StartedRun {
+            .map(|(candidate, attempt, run_id)| StartedRun {
                 number: candidate.number,
                 title: candidate.title.clone(),
                 url: candidate.url.clone(),
@@ -247,6 +254,7 @@ fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize
                 state: RunState::Queued,
                 started_at: None,
                 error: None,
+                attempt: *attempt,
             })
             .collect();
         check.already_ran = selection
@@ -270,6 +278,19 @@ fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize
                 reason: "Claude Code is already working on this pull request.".into(),
             })
             .collect();
+        check.needs_attention = selection
+            .needs_attention
+            .iter()
+            .map(|(candidate, failures)| NeedsAttention {
+                number: candidate.number,
+                title: candidate.title.clone(),
+                url: candidate.url.clone(),
+                head_sha: failures.head_sha.clone(),
+                failures: failures.failures,
+                last_failed_at: failures.last_failed_at,
+                last_error: failures.last_error.clone(),
+            })
+            .collect();
         check.left_for_next_check = selection.left_for_next_check;
         Ok(())
     }));
@@ -287,6 +308,14 @@ struct BatchRun {
 }
 
 impl BatchRun {
+    /// Counts a failed run toward the pull request's attempts at this commit.
+    fn record_failure(&self, pull_request: &str, head_sha: &str, error: &str) {
+        let recorded = history::record_watch_failure(&self.app.state::<RunHistoryFile>(), pull_request, head_sha, error, Utc::now());
+        if let Err(error) = recorded {
+            eprintln!("Skillflow couldn't record a failed watch run of {pull_request}: {error}");
+        }
+    }
+
     async fn run(self, candidate: Candidate, run_id: String) {
         let app = &self.app;
         let runtime = app.state::<WatchRuntime>();
@@ -307,7 +336,10 @@ impl BatchRun {
             .and_then(|data_dir| Ok((data_dir, app.state::<ActiveRuns>().register(&run_id, &pull_request)?)));
         let (data_dir, cancel) = match registered {
             Ok(registered) => registered,
-            Err(error) => return self.update_run(&run_id, RunState::Failed, Some(error)),
+            Err(error) => {
+                self.record_failure(&pull_request, &candidate.head_sha, &error);
+                return self.update_run(&run_id, RunState::Failed, Some(error));
+            }
         };
 
         self.update_run(&run_id, RunState::Running, None);
@@ -323,6 +355,7 @@ impl BatchRun {
                 url: candidate.url.clone(),
                 head_sha: candidate.head_sha.clone(),
                 base_ref: candidate.base_ref.clone(),
+                template_id: self.watch.template_id.clone(),
                 template_name: self.template_name.clone(),
                 workflow: self.workflow.clone(),
                 steps: self.steps.clone(),
@@ -334,7 +367,11 @@ impl BatchRun {
         let (outcome, error) = runs::execute(app, &request, &data_dir, cancel, StartedBy::Watch, &send).await;
         let state = match outcome {
             StepOutcome::Succeeded => RunState::Succeeded,
-            StepOutcome::Failed => RunState::Failed,
+            StepOutcome::Failed => {
+                self.record_failure(&pull_request, &candidate.head_sha, error.as_deref().unwrap_or("The run failed."));
+                RunState::Failed
+            }
+            // The user stopped it, so it doesn't count as a failure.
             StepOutcome::Cancelled => RunState::Cancelled,
         };
         self.update_run(&run_id, state, error);

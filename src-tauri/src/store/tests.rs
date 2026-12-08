@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{JsonFile, Versioned, VERSION};
+use super::{JsonFile, Versioned};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Notes {
@@ -14,6 +14,7 @@ struct Notes {
 }
 
 impl Versioned for Notes {
+    const CURRENT: u32 = 1;
     fn version(&self) -> u32 {
         self.version
     }
@@ -42,7 +43,7 @@ fn starts_empty_and_keeps_what_was_saved_across_loads() {
 
     assert_eq!(
         JsonFile::<Notes>::load(path).read(),
-        Ok(Notes { version: VERSION, items: vec!["first".into()] })
+        Ok(Notes { version: Notes::CURRENT, items: vec!["first".into()] })
     );
 }
 
@@ -79,7 +80,7 @@ fn never_overwrites_a_file_it_could_not_read() {
 fn refuses_a_file_from_a_newer_version() {
     let path = scratch("newer");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, format!("{{ \"version\": {} }}", VERSION + 1)).unwrap();
+    fs::write(&path, format!("{{ \"version\": {} }}", Notes::CURRENT + 1)).unwrap();
 
     assert!(JsonFile::<Notes>::load(path).read().unwrap_err().contains("newer version of Skillflow"));
 }

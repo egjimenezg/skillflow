@@ -15,11 +15,12 @@ import {
   type Filter,
 } from "./features/pull-requests/filters";
 import { acceptsWorkflow, pullRequestKey } from "./features/pull-requests/identity";
-import { PullRequestWorkspace } from "./features/pull-requests/PullRequestWorkspace";
+import { PullRequestWorkspace, type WorkspaceTab } from "./features/pull-requests/PullRequestWorkspace";
 import { filterRepositories } from "./features/repositories/filters";
 import { SkillInventory } from "./features/skills/SkillInventory";
 import { useWatches } from "./features/watches/hooks/useWatches";
 import { WatchesPage } from "./features/watches/WatchesPage";
+import type { WorkspaceTarget } from "./features/watches/WatchRunRow";
 import { emptyWorkflow, nodeCount } from "./features/workflows/model/graph";
 import { useWorkflows } from "./features/workflows/hooks/useWorkflows";
 import { relativeDate } from "./lib/date";
@@ -29,6 +30,7 @@ import {
   connectGitHubCliAccount,
   disconnectGitHubAccount,
   listPullRequests,
+  readPullRequest,
   restoreGitHubAccounts,
 } from "./lib/tauri/github";
 import type { ConnectionMethod, ConnectionResponse, PullRequest, SavedAccount } from "./lib/tauri/types";
@@ -65,10 +67,13 @@ function App() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState("");
   const [openedPullRequest, setOpenedPullRequest] = useState<PullRequest | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("skills");
+  // A workspace opened from a watch's run goes back to the watches.
+  const [openedFromWatches, setOpenedFromWatches] = useState(false);
   const [staleAccounts, setStaleAccounts] = useState<StaleAccount[]>([]);
   const [reconnecting, setReconnecting] = useState<StaleAccount | null>(null);
   const workflows = useWorkflows();
-  const { startedRuns } = useWatches();
+  const { startedRuns, failures: watchFailures } = useWatches();
 
   // Accounts saved at earlier launches. Rust reconnects them once per launch,
   // so a second call (React's strict mode) gets the same answer.
@@ -227,8 +232,36 @@ function App() {
   }
 
   function openPullRequest(pullRequest: PullRequest) {
-    if (acceptsWorkflow(pullRequest)) setOpenedPullRequest(pullRequest);
-    else void openUrl(pullRequest.html_url);
+    if (!acceptsWorkflow(pullRequest)) {
+      void openUrl(pullRequest.html_url);
+      return;
+    }
+    setWorkspaceTab("skills");
+    setOpenedFromWatches(false);
+    setOpenedPullRequest(pullRequest);
+  }
+
+  /**
+   * Opens the workspace of a pull request a watch ran on, with the watch's
+   * account. Rejects with the reason, exactly as reported, when it can't.
+   */
+  async function openWatchedPullRequest({ accountId, repository, number }: WorkspaceTarget, tab: WorkspaceTab) {
+    const account = accounts.find((each) => each.id === accountId);
+    if (!account) {
+      const stale = staleAccounts.find((each) => each.account.id === accountId);
+      throw `Reconnect @${stale?.account.login ?? "the watch's account"} to open its pull requests in Skillflow.`;
+    }
+    const pullRequest = await readPullRequest({ accountId, repository, number });
+    if (accountId !== activeAccountId) selectAccount(accountId);
+    setWorkspaceTab(tab);
+    setOpenedFromWatches(true);
+    setOpenedPullRequest(pullRequest);
+    setView("pull-requests");
+  }
+
+  function closeWorkspace() {
+    setOpenedPullRequest(null);
+    if (openedFromWatches) setView("watches");
   }
 
   const allVisibleSelected = Boolean(visibleRepositories.length)
@@ -255,7 +288,10 @@ function App() {
           <p className="nav-heading">Workspace</p>
           <button className={`nav-item ${view === "pull-requests" ? "active" : ""}`} onClick={() => setView("pull-requests")} type="button"><PullIcon />Pull requests</button>
           <button className={`nav-item ${view === "skills" ? "active" : ""}`} onClick={() => setView("skills")} type="button"><SkillIcon />Skills</button>
-          <button className={`nav-item ${view === "watches" ? "active" : ""}`} onClick={() => setView("watches")} type="button"><WatchIcon />Watches</button>
+          <button className={`nav-item ${view === "watches" ? "active" : ""}`} onClick={() => setView("watches")} type="button">
+            <WatchIcon />Watches
+            {watchFailures > 0 && <span className="nav-count" title={`${watchFailures} failed in the watches' latest checks`}>{watchFailures}</span>}
+          </button>
           {(accounts.length > 0 || staleAccounts.length > 0) && <p className="nav-heading accounts-heading">Accounts</p>}
           {accounts.map((account) => (
             <button className={`account-nav ${account.id === activeAccountId ? "active" : ""}`} key={account.id} onClick={() => selectAccount(account.id)} type="button">
@@ -379,10 +415,17 @@ function App() {
 
         {showEmptyState && <section className="empty-state"><div className="empty-illustration"><PullIcon size={34} /></div><h2>Connect your first GitHub account</h2><p>Add a fine-grained token to discover and select the repositories you can access.</p></section>}
         {showWorkspace && openedPullRequest && activeAccount && (
-          <PullRequestWorkspace accountId={activeAccount.id} key={pullRequestKey(openedPullRequest)} onBack={() => setOpenedPullRequest(null)} pullRequest={openedPullRequest} />
+          <PullRequestWorkspace
+            accountId={activeAccount.id}
+            backLabel={openedFromWatches ? "Back to watches" : "All pull requests"}
+            initialTab={workspaceTab}
+            key={`${pullRequestKey(openedPullRequest)}:${workspaceTab}`}
+            onBack={closeWorkspace}
+            pullRequest={openedPullRequest}
+          />
         )}
         {showingSkills && <SkillInventory searchIcon={<SearchIcon />} />}
-        {showingWatches && <WatchesPage accounts={accounts} />}
+        {showingWatches && <WatchesPage accounts={accounts} onOpen={openWatchedPullRequest} />}
       </main>
     </div>
   );

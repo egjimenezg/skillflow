@@ -16,21 +16,23 @@ import { WorkflowTemplates } from "../workflows/WorkflowTemplates";
 import { useWorkflow } from "../workflows/hooks/useWorkflow";
 import { pullRequestKey } from "./identity";
 
-type Tab = "skills" | "workflow" | "findings";
+export type WorkspaceTab = "skills" | "workflow" | "findings";
 
 /** Configures, runs and reviews the skill workflow of one open pull request. */
-export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
+export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "skills", backLabel = "All pull requests", onBack }: {
   pullRequest: PullRequest;
   /** The account whose token fetches the pull request for a run. */
   accountId: number;
+  initialTab?: WorkspaceTab;
+  backLabel?: string;
   onBack: () => void;
 }) {
   const key = pullRequestKey(pullRequest);
-  const { workflow, ...workflowActions } = useWorkflow(key);
+  const { workflow, templateId, ...workflowActions } = useWorkflow(key);
   const {
     run, running, applying, start, applyQueued, cancel, decide, planFinding, recordPublished, recordPush,
   } = useWorkflowRun(key);
-  const [tab, setTab] = useState<Tab>("skills");
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab);
 
   const stepsByNode = useMemo(
     () => new Map<string, RunStep>((run?.steps ?? []).map((step) => [step.nodeId, step])),
@@ -44,7 +46,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
     setTab("workflow");
   }
 
-  const tabs: { value: Tab; label: string; count: number | null }[] = [
+  const tabs: { value: WorkspaceTab; label: string; count: number | null }[] = [
     { value: "skills", label: "Skills", count: skillCount },
     { value: "workflow", label: "Workflow", count: null },
     { value: "findings", label: "Findings", count: run ? pendingFindings : null },
@@ -52,7 +54,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
 
   return (
     <section className="workspace" aria-labelledby="workspace-title">
-      <button className="back-link" onClick={onBack} type="button"><ArrowLeftIcon />All pull requests</button>
+      <button className="back-link" onClick={onBack} type="button"><ArrowLeftIcon />{backLabel}</button>
 
       <header className="workspace-header">
         <div className="pr-status open"><PullIcon size={18} /></div>
@@ -93,7 +95,12 @@ export function PullRequestWorkspace({ pullRequest, accountId, onBack }: {
       </div>
       {run?.error && <p className="run-error" role="alert">{run.error}</p>}
 
-      {(tab === "skills" || tab === "workflow") && <WorkflowTemplates onUse={workflowActions.replaceWith} workflow={workflow} />}
+      {(tab === "skills" || tab === "workflow") && <WorkflowTemplates
+        onSaved={workflowActions.rememberTemplate}
+        onUse={workflowActions.copyTemplate}
+        sourceTemplateId={templateId}
+        workflow={workflow}
+      />}
       {tab === "skills" && <SkillAssignment actions={workflowActions} onOpenGraph={() => setTab("workflow")} workflow={workflow} />}
       {tab === "workflow" && <WorkflowEditor actions={workflowActions} stepsByNode={stepsByNode} workflow={workflow} />}
       {tab === "findings" && (run ? (

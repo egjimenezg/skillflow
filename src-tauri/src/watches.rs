@@ -48,6 +48,7 @@ pub struct Watch {
     pub account_login: String,
     pub repository: String,
     pub enabled: bool,
+    #[serde(deserialize_with = "schedule::read")]
     pub schedule: Schedule,
     pub template_id: String,
     /// The most runs one check starts.
@@ -79,6 +80,10 @@ pub struct Check {
     pub started: Vec<StartedRun>,
     pub already_ran: Vec<AlreadyRan>,
     pub not_started: Vec<NotStarted>,
+    /// Failed at their current commit as often as a watch retries, so they
+    /// wait for the user. Since version 2.
+    #[serde(default)]
+    pub needs_attention: Vec<NeedsAttention>,
     pub left_for_next_check: usize,
 }
 
@@ -103,6 +108,26 @@ pub struct StartedRun {
     pub state: RunState,
     pub started_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
+    /// 1 for a first run at this commit, 2 for the retry after a failure.
+    #[serde(default = "first_attempt")]
+    pub attempt: u32,
+}
+
+fn first_attempt() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsAttention {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub head_sha: String,
+    pub failures: u32,
+    pub last_failed_at: DateTime<Utc>,
+    /// Exactly as reported.
+    pub last_error: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,6 +161,8 @@ pub struct Watches {
     pub watches: Vec<Watch>,
 }
 
+/// Version 2 added schedule kinds (`Schedule`); version 1 files are read as
+/// daily schedules, or "Check now" only when they had no days.
 fn default_parallel_runs() -> usize {
     DEFAULT_PARALLEL_RUNS
 }
@@ -147,6 +174,7 @@ impl Default for Watches {
 }
 
 impl Versioned for Watches {
+    const CURRENT: u32 = 2;
     fn version(&self) -> u32 {
         self.version
     }

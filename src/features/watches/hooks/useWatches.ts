@@ -1,7 +1,7 @@
 import { useContext, useMemo } from "react";
 
 import { WatchesContext } from "../WatchesProvider";
-import { watchedPullRequests } from "../watchSummaries";
+import { failuresToSee, watchedPullRequests } from "../model/watchSummaries";
 
 /** The saved review watches, and the latest run they started per pull request. */
 export function useWatches() {
@@ -10,5 +10,6 @@ export function useWatches() {
   const { view, error, reload } = context;
   const watches = useMemo(() => view?.watches ?? [], [view]);
   const startedRuns = useMemo(() => watchedPullRequests(watches), [watches]);
-  return { watches, maxParallelRuns: view?.maxParallelRuns ?? null, loaded: view !== null, error, reload, startedRuns };
+  const failures = useMemo(() => failuresToSee(watches), [watches]);
+  return { watches, maxParallelRuns: view?.maxParallelRuns ?? null, loaded: view !== null, error, reload, startedRuns, failures };
 }
