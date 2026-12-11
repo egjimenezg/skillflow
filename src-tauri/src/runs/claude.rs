@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep_until, Instant};
 
 use crate::environment::Tools;
+use super::checkers::Checker;
 use super::findings::{from_structured_output, report_schema, Finding, Verdict};
 use super::questions::{self, StepQuestion};
 use super::{RunStepRequest, SkillKind, StepOutcome};
@@ -241,10 +242,11 @@ pub fn application_arguments(prompt: &str, context: &StepContext, results_schema
 
 /// A fresh, read-only session that checks one finding and reports through
 /// `verdict_schema`. It never resumes the review that reported the finding.
-pub fn double_check_arguments(prompt: &str, context: &StepContext, verdict_schema: String) -> Vec<String> {
+pub fn double_check_arguments(prompt: &str, context: &StepContext, verdict_schema: String, checker: &Checker) -> Vec<String> {
     let mut arguments = session_arguments(prompt, double_check_instructions(context), DOUBLE_CHECK_BUDGET_USD);
     arguments.extend(read_only_arguments());
     arguments.extend(["--json-schema".into(), verdict_schema]);
+    arguments.extend(["--model".into(), checker.model.clone(), "--effort".into(), checker.effort.clone()]);
     arguments
 }
 
@@ -326,12 +328,14 @@ fn application_instructions(context: &StepContext) -> String {
     )
 }
 
-fn double_check_instructions(context: &StepContext) -> String {
+/// What a double-check is told about where it runs; Codex gets it at the top of its prompt.
+pub fn double_check_instructions(context: &StepContext) -> String {
     format!(
         "Skillflow is double-checking one finding that a code review reported on GitHub pull request {}#{}. \
          The working directory is a checkout of the commit that was reviewed, and the pull request's changes are \
          `git diff origin/{}...HEAD`. Nobody can answer questions or approve actions during this check. \
-         Don't edit files.",
+         The checkout may hold someone else's code: read it, but don't run it, its tests or its scripts, \
+         and don't edit files.",
         context.repository, context.pull_number, context.base_ref
     )
 }

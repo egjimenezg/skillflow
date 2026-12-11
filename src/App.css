@@ -672,3 +672,9 @@ input::placeholder { color: #a9abb0; }
 .double-check .finding-explanation { margin-top: 4px; }
 .check-evidence { display: flex; flex-direction: column; gap: 10px; list-style: none; margin: 12px 0; padding: 0; }
 .check-evidence li { display: flex; flex-direction: column; gap: 3px; }
+.checker-picker { align-items: flex-end; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.checker-picker label { display: flex; flex-direction: column; gap: 3px; }
+.checker-picker label span { color: #8a8d91; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.checker-picker select { background: #fff; border: 1px solid #dededa; border-radius: 7px; color: #2b2d31; font-size: 11px; height: 28px; max-width: 170px; padding: 0 6px; }
+.checker-problem { flex-basis: 100%; margin: 0; }
+.checker-missing { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }

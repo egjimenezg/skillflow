@@ -18,8 +18,10 @@
 
 mod apply;
 mod changes;
+mod checkers;
 mod checkout;
 mod claude;
+mod codex;
 mod double_check;
 mod excerpts;
 mod findings;
@@ -43,6 +45,7 @@ use crate::{environment, github_cli, valid_repository};
 use history::{CompletedRun, RunHistoryFile, StartedBy};
 use apply::{ApplicationEvent, ApplyRequest};
 use changes::ChangesSinceRun;
+use checkers::CheckerOption;
 use double_check::{DoubleCheck, DoubleCheckRequest};
 use excerpts::{Excerpt, ExcerptRequest};
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
@@ -460,6 +463,13 @@ pub async fn double_check_finding(
     let checked = double_check::check(&request, &data_dir, cancel, &activity).await;
     runs.finish(&request.check_id);
     checked
+}
+
+/// The agents that can double-check a finding (Claude Code and Codex), whether
+/// each is installed, and the models and efforts it offers.
+#[tauri::command]
+pub async fn list_double_check_agents() -> Vec<CheckerOption> {
+    checkers::available().await
 }
 
 /// Hands the user's answer to a step that asked, so its run goes on.

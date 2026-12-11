@@ -1,20 +1,24 @@
 //! Double-checks one finding before the user acts on it.
 //!
-//! A fresh `claude -p` session, read-only, looks at the finding in a worktree
-//! of its own at the reviewed commit, and says through `--json-schema`
-//! whether the problem is real. It never resumes the review that reported the
+//! A fresh, read-only session of the agent the user chose (`checkers`):
+//! `claude -p` or `codex exec`, with the model and effort they picked, looks
+//! at the finding in a worktree of its own at the reviewed commit, and says
+//! through a JSON schema whether the problem is real. It never resumes the review that reported the
 //! finding, so it doesn't start out agreeing with it, and its worktree is
 //! apart from the pull request's checkout, so a run or an application can go
 //! on meanwhile and edits made there don't change what it sees.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
+use super::checkers::{self, Agent, Checker};
 use super::checkout;
 use super::claude::{self, StepContext, StepProgress, Turn};
+use super::codex::{self, CodexSession};
 use super::findings::{usable_trace, Severity, TraceStep};
 use super::{valid_branch_name, valid_commit, valid_identifier};
 use crate::environment::{self, Tools};
@@ -35,6 +39,8 @@ pub struct DoubleCheckRequest {
     /// The commit the review saw, which the finding's lines refer to.
     pub commit: String,
     pub finding: FindingToCheck,
+    /// Which agent, model and effort check it.
+    pub checker: Checker,
 }
 
 /// What the session is told about the finding.
@@ -69,7 +75,10 @@ pub struct DoubleCheck {
     pub reasoning: String,
     /// The lines that decide it, each with what it shows.
     pub evidence: Vec<TraceStep>,
+    /// What Claude Code reports it cost; Codex reports none.
     pub cost_usd: Option<f64>,
+    /// The tokens Codex reports it used; Claude Code reports a cost instead.
+    pub tokens: Option<u64>,
 }
 
 pub fn validate(request: &DoubleCheckRequest) -> Result<(), String> {
@@ -82,6 +91,7 @@ pub fn validate(request: &DoubleCheckRequest) -> Result<(), String> {
     if !valid_commit(&request.commit) {
         return Err("The commit this finding was reported on is unknown. Run the workflow again.".into());
     }
+    checkers::validate(&request.checker)?;
     if request.finding.title.trim().is_empty() {
         return Err("This finding has no title to check.".into());
     }
@@ -101,6 +111,10 @@ pub async fn check(
     activity: &(dyn Fn(String) + Sync),
 ) -> Result<DoubleCheck, String> {
     let tools = environment::tools().await?;
+    let codex = match request.checker.agent {
+        Agent::Codex => Some(environment::find("codex").await.ok_or("Codex isn't installed: there's no codex on your login shell's PATH.")?),
+        Agent::Claude => None,
+    };
     let repository = checkout::layout(data_dir, &request.repository, request.pull_number).repository;
     let worktree = worktree_path(data_dir, &request.check_id);
 
@@ -116,15 +130,9 @@ pub async fn check(
         base_ref: &request.base_ref,
         review_since: None,
     };
-    let report = |progress: StepProgress| {
-        if let StepProgress::Activity(text) = progress {
-            activity(text);
-        }
-    };
-    let arguments = claude::double_check_arguments(&prompt(&request.finding), &context, verdict_schema());
-    let checked = match claude::run_turn(&tools, &worktree, arguments, &mut cancel, &report).await {
-        Ok(turn) => interpret(turn),
-        Err(message) => Err(message),
+    let checked = match codex {
+        Some(codex) => ask_codex(&codex, request, &context, data_dir, &worktree, &mut cancel, activity).await,
+        None => ask_claude(&tools, request, &context, &worktree, &mut cancel, activity).await,
     };
 
     let _lock = checkout::lock_repository(&request.repository).await;
@@ -134,6 +142,71 @@ pub async fn check(
         (Ok(_), Err(message)) => Err(format!("The double-check finished, but {}", lowercase_first(&message))),
         (Err(message), _) => Err(message),
     }
+}
+
+async fn ask_claude(
+    tools: &Tools,
+    request: &DoubleCheckRequest,
+    context: &StepContext<'_>,
+    worktree: &Path,
+    cancel: &mut watch::Receiver<bool>,
+    activity: &(dyn Fn(String) + Sync),
+) -> Result<DoubleCheck, String> {
+    let report = |progress: StepProgress| {
+        if let StepProgress::Activity(text) = progress {
+            activity(text);
+        }
+    };
+    let arguments = claude::double_check_arguments(&prompt(&request.finding), context, verdict_schema(), &request.checker);
+    interpret(claude::run_turn(tools, worktree, arguments, cancel, &report).await?)
+}
+
+/// Codex has no separate system prompt, so the setting goes before the task.
+/// Its schema and answer are files, kept beside the worktree and removed after.
+async fn ask_codex(
+    codex: &Path,
+    request: &DoubleCheckRequest,
+    context: &StepContext<'_>,
+    data_dir: &Path,
+    worktree: &Path,
+    cancel: &mut watch::Receiver<bool>,
+    activity: &(dyn Fn(String) + Sync),
+) -> Result<DoubleCheck, String> {
+    let files = data_dir.join("double-checks").join(format!("{}-files", request.check_id));
+    std::fs::create_dir_all(&files).map_err(|error| format!("Could not prepare the double-check's files: {error}"))?;
+    let (schema, answer) = (files.join("schema.json"), files.join("answer.json"));
+    let asked = async {
+        std::fs::write(&schema, verdict_schema()).map_err(|error| format!("Could not write the double-check's schema: {error}"))?;
+        let instructions = claude::double_check_instructions(context);
+        let task = format!("{instructions}\n\n{}", prompt(&request.finding));
+        let arguments = codex::exec_arguments(&task, worktree, &request.checker.model, &request.checker.effort, &schema, &answer);
+        let search_path: &OsString = environment::search_path().await;
+        let session = codex::run_exec(codex, search_path, worktree, arguments, cancel, activity).await?;
+        interpret_codex(session, std::fs::read_to_string(&answer).ok())
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&files);
+    asked
+}
+
+/// How a Codex session ended, from its answer file and what it reported.
+pub fn interpret_codex(session: CodexSession, answer: Option<String>) -> Result<DoubleCheck, String> {
+    if session.cancelled {
+        return Err("The double-check was cancelled.".into());
+    }
+    let answer = answer.filter(|text| !text.trim().is_empty());
+    let Some(answer) = answer else {
+        let reason = session
+            .failure
+            .or_else(|| claude::last_line(&session.stderr).map(str::to_string))
+            .unwrap_or_else(|| "Codex gave no reason.".into());
+        return Err(format!("Codex stopped without saying whether the finding holds: {reason}"));
+    };
+    let output: Value = serde_json::from_str(answer.trim())
+        .map_err(|_| "Codex's double-check didn't match the expected format.".to_string())?;
+    let mut checked = from_output(&output)?;
+    checked.tokens = session.tokens;
+    Ok(checked)
 }
 
 /// Where a check's own worktree goes, under the app's data folder.
@@ -245,6 +318,7 @@ pub fn from_output(output: &Value) -> Result<DoubleCheck, String> {
         reasoning: report.reasoning.trim().to_string(),
         evidence: usable_trace(report.evidence),
         cost_usd: None,
+        tokens: None,
     })
 }
 

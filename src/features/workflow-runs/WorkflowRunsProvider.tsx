@@ -1,7 +1,7 @@
-import { createContext, useCallback, useMemo, useReducer, type ReactNode } from "react";
+import { createContext, useCallback, useMemo, useReducer, useState, type ReactNode } from "react";
 
 import { commandErrorMessage } from "../../lib/tauri/github";
-import type { ApplicationEvent, PullRequest, RunEvent } from "../../lib/tauri/types";
+import type { ApplicationEvent, Checker, PullRequest, RunEvent } from "../../lib/tauri/types";
 import { doubleCheckFinding, startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
 import { pullRequestKey } from "../pull-requests/identity";
 import { executionOrder } from "../workflows/model/graph";
@@ -19,7 +19,10 @@ export type WorkflowRunsContextValue = {
   dispatch: (action: WorkflowRunsAction) => void;
   startRun: (target: RunTarget, workflow: Workflow) => void;
   applyFindings: (pullRequest: PullRequest, run: WorkflowRun) => void;
-  doubleCheck: (pullRequest: PullRequest, run: WorkflowRun, finding: Finding) => void;
+  doubleCheck: (pullRequest: PullRequest, run: WorkflowRun, finding: Finding, checker: Checker) => void;
+  /** The agent, model and effort last chosen for double-checks; `null` until one is. */
+  checker: Checker | null;
+  setChecker: (checker: Checker) => void;
 };
 
 /** Read it through the hooks in `hooks/`, not directly. */
@@ -50,6 +53,7 @@ function newApplication(findingIds: string[]): FindingApplication {
  */
 export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
   const [runs, dispatch] = useReducer(workflowRunsReducer, {});
+  const [checker, setChecker] = useState<Checker | null>(null);
 
   const startRun = useCallback(({ pullRequest, accountId }: RunTarget, workflow: Workflow) => {
     const key = pullRequestKey(pullRequest);
@@ -102,12 +106,12 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const doubleCheck = useCallback((pullRequest: PullRequest, run: WorkflowRun, finding: Finding) => {
+  const doubleCheck = useCallback((pullRequest: PullRequest, run: WorkflowRun, finding: Finding, checker: Checker) => {
     const key = pullRequestKey(pullRequest);
     const checkId = crypto.randomUUID();
     const ids = { pullRequestKey: key, findingId: finding.id, checkId };
 
-    dispatch({ type: "checkStarted", runId: run.id, ...ids });
+    dispatch({ type: "checkStarted", runId: run.id, checker, ...ids });
     const { severity, title, explanation, file, line, trace } = finding;
     doubleCheckFinding(
       {
@@ -117,6 +121,7 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
         baseRef: pullRequest.base.ref,
         commit: run.headSha ?? "",
         finding: { severity, title, explanation, file, line, trace },
+        checker,
       },
       (text) => dispatch({ type: "checkActivity", text, ...ids }),
     ).then(
@@ -128,8 +133,8 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ runs, dispatch, startRun, applyFindings, doubleCheck }),
-    [runs, startRun, applyFindings, doubleCheck],
+    () => ({ runs, dispatch, startRun, applyFindings, doubleCheck, checker, setChecker }),
+    [runs, startRun, applyFindings, doubleCheck, checker],
   );
   return <WorkflowRunsContext.Provider value={value}>{children}</WorkflowRunsContext.Provider>;
 }

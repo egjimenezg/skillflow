@@ -2,7 +2,7 @@ import { useContext, useMemo } from "react";
 
 import { cancelWorkflowRun } from "../../../lib/tauri/workflowRuns";
 import type { PullRequestKey, Workflow } from "../../workflows/types";
-import type { PublishedReview, PullRequest, PushedCommit } from "../../../lib/tauri/types";
+import type { Checker, PublishedReview, PullRequest, PushedCommit } from "../../../lib/tauri/types";
 import { isApplying, isRunInProgress } from "../runsReducer";
 import type { Finding, FindingDecision, FindingPlan, WorkflowRun } from "../types";
 import { WorkflowRunsContext, type RunTarget } from "../WorkflowRunsProvider";
@@ -21,7 +21,8 @@ export function useWorkflowRun(pullRequestKey: PullRequestKey) {
     /** Cancels a run, an application or a double-check, by its id. */
     cancel: (runId: string) => void cancelWorkflowRun(runId),
     /** Has a fresh Claude Code session check whether one finding is real. */
-    doubleCheck: (pullRequest: PullRequest, run: WorkflowRun, finding: Finding) => doubleCheck(pullRequest, run, finding),
+    doubleCheck: (pullRequest: PullRequest, run: WorkflowRun, finding: Finding, checker: Checker) =>
+      doubleCheck(pullRequest, run, finding, checker),
     decide: (findingIds: string[], decision: FindingDecision) =>
       dispatch({ type: "findingsDecided", pullRequestKey, findingIds, decision }),
     planFinding: (findingId: string, plan: FindingPlan) =>

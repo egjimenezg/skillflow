@@ -151,7 +151,36 @@ export type DoubleCheck = {
   reasoning: string;
   /** The lines that decide it, each with what it shows. */
   evidence: TraceStep[];
+  /** What Claude Code reports it cost; Codex reports none. */
   costUsd: number | null;
+  /** The tokens Codex reports it used; Claude Code reports a cost instead. */
+  tokens: number | null;
+};
+
+export type CheckerAgent = "claude" | "codex";
+
+/** Who double-checks a finding: an agent, one of its models and an effort (`checkers::Checker`). */
+export type Checker = { agent: CheckerAgent; model: string; effort: string };
+
+/** A model an agent offers for double-checks (`checkers::CheckerModel`). */
+export type CheckerModel = {
+  /** What the agent is given: an alias for Claude Code, a slug for Codex. */
+  id: string;
+  name: string;
+  description: string | null;
+  /** Lowest first. */
+  efforts: string[];
+  defaultEffort: string | null;
+};
+
+/** An agent that can double-check, and whether it can now (`checkers::CheckerOption`). */
+export type CheckerOption = {
+  agent: CheckerAgent;
+  name: string;
+  installed: boolean;
+  /** Why it can't be used, or why its models couldn't be listed. */
+  problem: string | null;
+  models: CheckerModel[];
 };
 
 /** What `double_check_finding` checks (`double_check::DoubleCheckRequest`). */
@@ -164,6 +193,7 @@ export type DoubleCheckRequest = {
   /** The commit the review saw. */
   commit: string;
   finding: Pick<Finding, "severity" | "title" | "explanation" | "file" | "line" | "trace">;
+  checker: Checker;
 };
 
 /** Mirrors `excerpts::Excerpt` in `src-tauri/src/runs/excerpts.rs`. */

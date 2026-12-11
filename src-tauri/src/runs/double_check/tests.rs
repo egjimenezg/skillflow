@@ -3,9 +3,11 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use super::{
-    add_worktree, check, from_output, interpret, prompt, validate, verdict_schema, worktree_path, CheckVerdict, DoubleCheck,
-    DoubleCheckRequest, FindingToCheck,
+    add_worktree, check, from_output, interpret, interpret_codex, prompt, validate, verdict_schema, worktree_path, CheckVerdict,
+    DoubleCheck, DoubleCheckRequest, FindingToCheck,
 };
+use crate::runs::checkers::{Agent, Checker};
+use crate::runs::codex::CodexSession;
 use crate::runs::checkout;
 use crate::runs::claude::{ResultMessage, Turn};
 use crate::runs::findings::{Severity, TraceStep};
@@ -30,6 +32,7 @@ fn request() -> DoubleCheckRequest {
         base_ref: "main".into(),
         commit: "a".repeat(40),
         finding: finding(),
+        checker: Checker { agent: Agent::Claude, model: "opus".into(), effort: "high".into() },
     }
 }
 
@@ -69,7 +72,47 @@ fn reports_the_verdict_reasoning_and_the_lines_that_decide_it() {
                 note: "discounts are applied before total()".into(),
             }],
             cost_usd: Some(0.4),
+            tokens: None,
         })
+    );
+}
+
+#[test]
+fn reads_codexs_answer_from_its_file_and_keeps_the_tokens_it_used() {
+    let answer = r#"{ "verdict": "confirmed", "reasoning": "len([]) is 0.", "evidence": [] }"#;
+    let session = CodexSession { tokens: Some(1200), ..CodexSession::default() };
+
+    assert_eq!(
+        interpret_codex(session, Some(answer.into())),
+        Ok(DoubleCheck {
+            verdict: CheckVerdict::Confirmed,
+            reasoning: "len([]) is 0.".into(),
+            evidence: Vec::new(),
+            cost_usd: None,
+            tokens: Some(1200),
+        })
+    );
+}
+
+#[test]
+fn says_why_codex_gave_no_answer() {
+    let failed = CodexSession { failure: Some("The model is not supported.".into()), ..CodexSession::default() };
+    let crashed = CodexSession { stderr: "Reading prompt\nError: not logged in\n".into(), ..CodexSession::default() };
+    let cancelled = CodexSession { cancelled: true, ..CodexSession::default() };
+
+    assert_eq!(
+        [
+            interpret_codex(failed, None),
+            interpret_codex(crashed, Some("  ".into())),
+            interpret_codex(cancelled, None),
+            interpret_codex(CodexSession::default(), Some("I think it's fine.".into())),
+        ],
+        [
+            Err("Codex stopped without saying whether the finding holds: The model is not supported.".to_string()),
+            Err("Codex stopped without saying whether the finding holds: Error: not logged in".to_string()),
+            Err("The double-check was cancelled.".to_string()),
+            Err("Codex's double-check didn't match the expected format.".to_string()),
+        ]
     );
 }
 
@@ -132,6 +175,7 @@ fn refuses_a_check_that_cannot_run() {
             with(|request| request.check_id = "../x".into()),
             with(|request| request.finding.title = " ".into()),
             with(|request| request.finding.explanation = "x".repeat(60_000)),
+            with(|request| request.checker.effort = "ultra".into()),
         ],
         [
             Ok(()),
@@ -139,6 +183,7 @@ fn refuses_a_check_that_cannot_run() {
             Err("The double-check's id is invalid.".to_string()),
             Err("This finding has no title to check.".to_string()),
             Err("This finding is too long to double-check.".to_string()),
+            Err("Claude Code has no effort called \"ultra\".".to_string()),
         ]
     );
 }
@@ -203,7 +248,9 @@ fn checks_in_a_worktree_of_its_own_at_the_reviewed_commit_and_removes_it() {
 }
 
 /// Double-checks a real finding and a wrong one with your installed `claude`
-/// (it costs money): `cargo test double_checks_real_findings -- --ignored --nocapture`
+/// (it costs money): `cargo test double_checks_real_findings -- --ignored --nocapture`.
+/// With Codex: `SKILLFLOW_CHECK_AGENT=codex SKILLFLOW_CHECK_MODEL=<slug> cargo test …`;
+/// `SKILLFLOW_CHECK_EFFORT` picks the effort (default `low`).
 #[test]
 #[ignore]
 fn double_checks_real_findings() {
@@ -245,6 +292,9 @@ fn double_checks_real_findings() {
         line: 5,
         ..real.clone()
     };
+    let model = std::env::var("SKILLFLOW_CHECK_MODEL").unwrap_or_else(|_| "sonnet".into());
+    let agent = if std::env::var("SKILLFLOW_CHECK_AGENT").as_deref() == Ok("codex") { Agent::Codex } else { Agent::Claude };
+    let checker = Checker { agent, model, effort: std::env::var("SKILLFLOW_CHECK_EFFORT").unwrap_or_else(|_| "low".into()) };
     for (name, finding) in [("real", real), ("wrong", wrong)] {
         let request = DoubleCheckRequest {
             check_id: format!("check-{name}"),
@@ -253,6 +303,7 @@ fn double_checks_real_findings() {
             base_ref: "main".into(),
             commit: reviewed.clone(),
             finding,
+            checker: checker.clone(),
         };
         let (_cancel, cancelled) = tokio::sync::watch::channel(false);
         let checked = tauri::async_runtime::block_on(check(&request, &root, cancelled, &|text| println!("  · {text}")));

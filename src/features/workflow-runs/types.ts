@@ -3,11 +3,13 @@
  * found. A run is kept separate from the workflow definition: it snapshots the
  * steps it ran, so editing the graph afterwards leaves its findings intact.
  */
-import type { DoubleCheck, Finding, FindingResult, PushedCommit, StepOutcome, StepQuestion, StepVerdict } from "../../lib/tauri/types";
+import type {
+  Checker, DoubleCheck, Finding, FindingResult, PushedCommit, StepOutcome, StepQuestion, StepVerdict,
+} from "../../lib/tauri/types";
 import type { PullRequestKey, SkillKind } from "../workflows/types";
 
 export type {
-  ApplicationEvent, CodeExcerpt, DoubleCheck, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, StepQuestion, StepVerdict,
+  ApplicationEvent, Checker, CheckerModel, CheckerOption, CodeExcerpt, DoubleCheck, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, StepQuestion, StepVerdict,
   SuggestedChange, TraceStep, VerdictDecision,
 } from "../../lib/tauri/types";
 
@@ -86,6 +88,8 @@ export type FindingApplication = {
 export type FindingCheck = {
   /** Also what cancels it. */
   id: string;
+  /** The agent, model and effort checking it. */
+  checker: Checker;
   status: "running" | "done" | "failed";
   /** The most recent things it did, oldest first. */
   activity: string[];

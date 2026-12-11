@@ -11,7 +11,7 @@ import { useCodeExcerpts } from "./hooks/useCodeExcerpts";
 import { PublishReviewDialog } from "./PublishReviewDialog";
 import { checkoutSha, pendingReview, plannedFindings } from "./runsReducer";
 import type {
-  Finding, FindingCheck, FindingDecision, FindingPlan, FindingResult, FindingReview, WorkflowRun,
+  Checker, Finding, FindingCheck, FindingDecision, FindingPlan, FindingResult, FindingReview, WorkflowRun,
 } from "./types";
 import { severityLabels, severityOrder } from "./verdict";
 import { VerdictSummary } from "./VerdictSummary";
@@ -105,7 +105,7 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
   checkBlocker: string | null;
   onDecide: (decision: FindingDecision) => void;
   onPlan: (plan: FindingPlan) => void;
-  onDoubleCheck: () => void;
+  onDoubleCheck: (checker: Checker) => void;
   onCancelCheck: (checkId: string) => void;
 }) {
   const label = skillLabel(finding);
@@ -189,7 +189,7 @@ export function FindingsReview({
   onCancelApply: (applicationId: string) => void;
   onPublished: (review: PublishedReview) => void;
   onPushed: (commit: PushedCommit) => void;
-  onDoubleCheck: (finding: Finding) => void;
+  onDoubleCheck: (finding: Finding, checker: Checker) => void;
   onCancelCheck: (checkId: string) => void;
 }) {
   const [filter, setFilter] = useState<DecisionFilter>("all");
@@ -289,7 +289,7 @@ export function FindingsReview({
             review={reviewOf(selected.id)}
             check={run.checks[selected.id]}
             checkBlocker={run.headSha ? null : "The run never checked the pull request out."}
-            onDoubleCheck={() => onDoubleCheck(selected)}
+            onDoubleCheck={(checker) => onDoubleCheck(selected, checker)}
             onCancelCheck={onCancelCheck}
           />
         ) : <div className="no-repositories"><h3>Select a finding</h3></div>}

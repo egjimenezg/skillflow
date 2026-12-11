@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
-  ApplicationEvent, ApplyRequest, ChangesSinceRun, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
+  ApplicationEvent, ApplyRequest, ChangesSinceRun, CheckerOption, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
   PushedCommit, PushRequest, ReviewDraft, RunEvent, RunRequest,
 } from "./types";
 
@@ -67,6 +67,15 @@ export async function doubleCheckFinding(request: DoubleCheckRequest, onActivity
   const channel = new Channel<string>();
   channel.onmessage = onActivity;
   return invoke("double_check_finding", { request, onActivity: channel });
+}
+
+/**
+ * The agents that can double-check a finding (Claude Code and Codex), whether
+ * each is installed, and the models and efforts it offers. Asks Codex for its
+ * models, so it takes a moment.
+ */
+export function listDoubleCheckAgents(): Promise<CheckerOption[]> {
+  return invoke("list_double_check_agents");
 }
 
 /**

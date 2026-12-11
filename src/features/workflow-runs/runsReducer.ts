@@ -1,6 +1,6 @@
 import type { PullRequestKey } from "../workflows/types";
 import type {
-  ApplicationEvent, DoubleCheck, Finding, FindingApplication, FindingCheck, FindingDecision, FindingPlan, FindingReview,
+  ApplicationEvent, Checker, DoubleCheck, Finding, FindingApplication, FindingCheck, FindingDecision, FindingPlan, FindingReview,
   PushedCommit, RunEvent, RunStep, WorkflowRun,
 } from "./types";
 
@@ -15,7 +15,7 @@ export type WorkflowRunsAction =
   | { type: "findingsPublished"; pullRequestKey: PullRequestKey; runId: string; findingIds: string[]; url: string }
   | { type: "checkoutPushed"; pullRequestKey: PullRequestKey; runId: string; commit: PushedCommit }
   | { type: "applicationStarted"; pullRequestKey: PullRequestKey; runId: string; application: FindingApplication }
-  | { type: "checkStarted"; pullRequestKey: PullRequestKey; runId: string; findingId: string; checkId: string }
+  | { type: "checkStarted"; pullRequestKey: PullRequestKey; runId: string; findingId: string; checkId: string; checker: Checker }
   | { type: "checkActivity"; pullRequestKey: PullRequestKey; findingId: string; checkId: string; text: string }
   | {
     type: "checkFinished";
@@ -242,7 +242,9 @@ export function workflowRunsReducer(state: WorkflowRunsState, action: WorkflowRu
         ...run,
         checks: {
           ...run.checks,
-          [action.findingId]: { id: action.checkId, status: "running", activity: [], result: null, error: null },
+          [action.findingId]: {
+            id: action.checkId, checker: action.checker, status: "running", activity: [], result: null, error: null,
+          },
         },
       }));
     case "checkActivity":

@@ -284,10 +284,11 @@ describe("workflowRunsReducer", () => {
 
 describe("double-checks", () => {
   const ids = { pullRequestKey, findingId: finding.id, checkId: "check-1" };
-  const result: DoubleCheck = { verdict: "refuted", reasoning: "The caller checks first.", evidence: [], costUsd: 0.5 };
+  const result: DoubleCheck = { verdict: "refuted", reasoning: "The caller checks first.", evidence: [], costUsd: 0.5, tokens: null };
+  const checker = { agent: "codex", model: "gpt-sol", effort: "high" } as const;
 
   function started() {
-    return workflowRunsReducer(stateWithRun({ findings: [finding] }), { type: "checkStarted", runId: "run-1", ...ids });
+    return workflowRunsReducer(stateWithRun({ findings: [finding] }), { type: "checkStarted", runId: "run-1", checker, ...ids });
   }
 
   it("follows a check from its start to its result, and counts what it cost", () => {
@@ -299,8 +300,8 @@ describe("double-checks", () => {
       done: done[pullRequestKey]?.checks[finding.id],
       cost: totalCostUsd(done[pullRequestKey]!),
     }).toEqual({
-      busy: { id: "check-1", status: "running", activity: ["Read src/loop.ts"], result: null, error: null },
-      done: { id: "check-1", status: "done", activity: ["Read src/loop.ts"], result, error: null },
+      busy: { id: "check-1", checker, status: "running", activity: ["Read src/loop.ts"], result: null, error: null },
+      done: { id: "check-1", checker, status: "done", activity: ["Read src/loop.ts"], result, error: null },
       cost: 0.5,
     });
   });
@@ -309,7 +310,7 @@ describe("double-checks", () => {
     const failed = workflowRunsReducer(started(), { type: "checkFinished", outcome: { error: "The double-check was cancelled." }, ...ids });
 
     expect(failed[pullRequestKey]?.checks[finding.id]).toEqual({
-      id: "check-1", status: "failed", activity: [], result: null, error: "The double-check was cancelled.",
+      id: "check-1", checker, status: "failed", activity: [], result: null, error: "The double-check was cancelled.",
     });
   });
 
@@ -318,7 +319,7 @@ describe("double-checks", () => {
 
     expect({
       replaced: workflowRunsReducer(state, { type: "checkFinished", outcome: { result }, ...ids, checkId: "check-0" }),
-      olderRun: workflowRunsReducer(state, { type: "checkStarted", runId: "run-0", ...ids, checkId: "check-2" }),
+      olderRun: workflowRunsReducer(state, { type: "checkStarted", runId: "run-0", checker, ...ids, checkId: "check-2" }),
     }).toEqual({ replaced: state, olderRun: state });
   });
 });
