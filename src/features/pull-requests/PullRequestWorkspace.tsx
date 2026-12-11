@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ArrowLeftIcon, ExternalLinkIcon, PlayIcon, PullIcon } from "../../components/icons";
 import { relativeDate } from "../../lib/date";
@@ -15,7 +15,11 @@ import { SkillAssignment } from "../workflows/SkillAssignment";
 import { WorkflowEditor } from "../workflows/WorkflowEditor";
 import { WorkflowTemplates } from "../workflows/WorkflowTemplates";
 import { useWorkflow } from "../workflows/hooks/useWorkflow";
+import { ChangesSinceRunPanel } from "./ChangesSinceRun";
+import { useChangesSinceRun } from "./hooks/useChangesSinceRun";
+import { useCompletedRuns } from "./hooks/useCompletedRuns";
 import { pullRequestKey } from "./identity";
+import { sinceRun } from "./sinceRun";
 
 export type WorkspaceTab = "skills" | "workflow" | "findings";
 
@@ -34,6 +38,14 @@ export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "ski
     run, running, applying, start, applyQueued, cancel, decide, planFinding, recordPublished, recordPush,
   } = useWorkflowRun(key);
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
+  const { completedRuns, reload: reloadCompletedRuns } = useCompletedRuns();
+  const since = sinceRun(pullRequest, completedRuns);
+  const changes = useChangesSinceRun(pullRequest, since.kind === "newCommits" ? since.run : null);
+
+  // A run that finishes here is the new point to compare with.
+  useEffect(() => {
+    if (!running) reloadCompletedRuns();
+  }, [running, reloadCompletedRuns]);
 
   const stepsByNode = useMemo(
     () => new Map<string, RunStep>((run?.steps ?? []).map((step) => [step.nodeId, step])),
@@ -96,6 +108,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "ski
       </div>
       {run?.error && <p className="run-error" role="alert">{run.error}</p>}
       {run && running && <StepQuestions run={run} />}
+      {!running && since.kind === "newCommits" && <ChangesSinceRunPanel pullRequest={pullRequest} run={since.run} state={changes} />}
 
       {(tab === "skills" || tab === "workflow") && <WorkflowTemplates
         onSaved={workflowActions.rememberTemplate}

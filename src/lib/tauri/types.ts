@@ -46,7 +46,8 @@ export type PullRequest = {
   repository_full_name: string;
   user: { login: string; avatar_url: string };
   /** `repo` is where the branch lives (a fork's, for a pull request from one); `null` once that repository is deleted. */
-  head: { ref: string; repo: { full_name: string } | null };
+  /** `sha` is the branch's latest commit. */
+  head: { ref: string; sha: string; repo: { full_name: string } | null };
   base: { ref: string };
 };
 
@@ -153,6 +154,28 @@ export type RunRequest = {
 export type StepOutcome = "succeeded" | "failed" | "cancelled";
 
 /** Mirrors `RunEvent` in `src-tauri/src/runs.rs`; `runFinished` is always last. */
+/** The latest run of a pull request that finished every step (`runs::history::CompletedRun`). */
+export type CompletedRun = {
+  /** The commit it finished at. */
+  headSha: string;
+  finishedAt: string;
+  startedBy: "you" | "watch";
+};
+
+/** What was pushed to a pull request since its workflow last finished (`runs::changes::ChangesSinceRun`). */
+export type ChangesSinceRun = {
+  ranAt: string;
+  headSha: string;
+  /** The branch was force-pushed, so the commit the run finished at is no longer in its history. */
+  rewritten: boolean;
+  /** Newest first, at most 50. */
+  commits: { sha: string; author: string; authoredAt: string; subject: string }[];
+  commitCount: number;
+  /** `null` counts for a binary file. */
+  files: { path: string; additions: number | null; deletions: number | null }[];
+  diff: string;
+};
+
 /** One question a step asked (`runs::questions::StepQuestion`). */
 export type StepQuestion = {
   question: string;

@@ -16,6 +16,7 @@
 //! finishes every step is recorded in `history`.
 
 mod apply;
+mod changes;
 mod checkout;
 mod claude;
 mod excerpts;
@@ -24,7 +25,7 @@ pub mod history;
 mod publish;
 pub mod questions;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -39,6 +40,7 @@ use crate::skills::{self, folders::SkillFoldersFile};
 use crate::{environment, github_cli, valid_repository};
 use history::{CompletedRun, RunHistoryFile, StartedBy};
 use apply::{ApplicationEvent, ApplyRequest};
+use changes::ChangesSinceRun;
 use excerpts::{Excerpt, ExcerptRequest};
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepEnd, StepProgress, StepResult, StepTurn};
@@ -384,6 +386,38 @@ pub fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|error| format!("Could not find Skillflow's data folder: {error}"))
+}
+
+/// The latest run of each pull request that finished every step, by
+/// `owner/name#number`, with the commit it finished at.
+#[tauri::command]
+pub fn list_completed_runs(history: State<'_, RunHistoryFile>) -> Result<BTreeMap<String, CompletedRun>, String> {
+    Ok(history.read()?.pull_requests)
+}
+
+/// What was pushed to the pull request since its workflow last finished:
+/// fetches its head again with the GitHub CLI's login and compares it, in
+/// Skillflow's copy of the repository, with the commit the run finished at.
+#[tauri::command]
+pub async fn changes_since_run(
+    repository: String,
+    pull_number: u64,
+    app: AppHandle,
+) -> Result<ChangesSinceRun, String> {
+    if !valid_repository(&repository) || pull_number == 0 {
+        return Err("This pull request's repository or number is not supported.".into());
+    }
+    let completed = app
+        .state::<RunHistoryFile>()
+        .read()?
+        .pull_requests
+        .remove(&format!("{repository}#{pull_number}"))
+        .ok_or("This pull request's workflow hasn't finished a run yet, so there's nothing to compare with.")?;
+    let tools = environment::tools().await?;
+    let data_dir = data_dir(&app)?;
+    let credential_helper = github_cli::git_credential_helper().await?;
+    let _repository_lock = checkout::lock_repository(&repository).await;
+    changes::since_run(&tools, &data_dir, &credential_helper, &repository, pull_number, &completed.head_sha).await
 }
 
 /// Hands the user's answer to a step that asked, so its run goes on.

@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
-  ApplicationEvent, ApplyRequest, CodeExcerpt, DraftRequest, PublishedReview, PushedCommit, PushRequest, ReviewDraft, RunEvent,
+  ApplicationEvent, ApplyRequest, ChangesSinceRun, CodeExcerpt, CompletedRun, DraftRequest, PublishedReview, PushedCommit, PushRequest, ReviewDraft, RunEvent,
   RunRequest,
 } from "./types";
 
@@ -15,6 +15,20 @@ export async function startWorkflowRun(request: RunRequest, onEvent: (event: Run
   const channel = new Channel<RunEvent>();
   channel.onmessage = onEvent;
   return invoke("start_workflow_run", { request, onEvent: channel });
+}
+
+/** The latest finished run of each pull request, by `owner/name#number`. */
+export function listCompletedRuns(): Promise<Record<string, CompletedRun>> {
+  return invoke("list_completed_runs");
+}
+
+/**
+ * What was pushed to the pull request since its workflow last finished.
+ * Fetches its head with the GitHub CLI's login, so it takes a moment.
+ * @throws When it never finished a run, the fetch is refused, or git can't run.
+ */
+export function readChangesSinceRun(repository: string, pullNumber: number): Promise<ChangesSinceRun> {
+  return invoke("changes_since_run", { repository, pullNumber });
 }
 
 /**

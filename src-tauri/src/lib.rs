@@ -282,6 +282,8 @@ pub fn run() {
             runs::start_workflow_run,
             runs::cancel_workflow_run,
             runs::answer_step,
+            runs::list_completed_runs,
+            runs::changes_since_run,
             runs::start_finding_application,
             runs::draft_findings_review,
             runs::publish_findings_review,

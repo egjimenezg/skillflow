@@ -603,3 +603,34 @@ input::placeholder { color: #a9abb0; }
 .trace-edge .react-flow__edge-path { stroke: #a9ab9f; stroke-width: 1.5; }
 .trace-edge.failing .react-flow__edge-path { stroke: #d65c5c; }
 .failure-trace li.highlighted .trace-step { background: #f4f6ea; border-radius: 6px; box-shadow: 0 0 0 6px #f4f6ea; }
+
+/* Pull requests with commits pushed since their workflow last finished */
+.pr-row.new-commits { background: #fffbea; box-shadow: inset 3px 0 0 #e0a92e; }
+.pr-row.new-commits:hover { background: #fff7dc; }
+.new-commits-badge { background: #fdf0c8; border: 1px solid #efd58a; border-radius: 4px; color: #7a5a10; flex: 0 0 auto; font-size: 8px; font-weight: 700; padding: 1px 5px; }
+.ran-badge { background: #f1f7e6; border: 1px solid #dbe8c3; border-radius: 4px; color: #4f6b1f; flex: 0 0 auto; font-size: 8px; font-weight: 700; padding: 1px 5px; }
+.pr-details p.changes-since-line { color: #7a5a10; font-size: 10.5px; margin-top: 2px; }
+.changes-line { font-weight: 600; }
+.changes-line.failed { color: #a43d33; font-weight: 500; text-decoration: underline dotted; }
+.new-commits-filter { align-items: center; background: #fff; border: 1px solid #e3e3df; border-radius: 8px; color: #6b6e73; cursor: pointer; display: inline-flex; font-size: 11px; font-weight: 600; gap: 6px; padding: 6px 10px; }
+.new-commits-filter span { background: #f1f1ee; border-radius: 6px; font-size: 9.5px; padding: 1px 6px; }
+.new-commits-filter.has-some { border-color: #efd58a; color: #7a5a10; }
+.new-commits-filter.has-some span { background: #fdf0c8; }
+.new-commits-filter.selected { background: #fdf0c8; border-color: #e0a92e; color: #5e4409; }
+.changes-since-run { background: #fffbea; border: 1px solid #efd58a; border-radius: 12px; margin: 0 0 14px; padding: 14px 16px; }
+.changes-since-run > header { align-items: flex-start; display: flex; gap: 12px; justify-content: space-between; }
+.changes-since-run h3 { font-size: 14px; margin: 2px 0 4px; }
+.changes-columns { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin: 10px 0 6px; }
+.changes-commits, .changes-files { list-style: none; margin: 4px 0 0; padding: 0; }
+.changes-commits li { display: grid; font-size: 11px; gap: 0 6px; grid-template-columns: auto minmax(0, 1fr); padding: 3px 0; }
+.changes-commits code { color: #6b6e73; font-size: 10px; }
+.changes-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes-commits small { color: #8a8d92; font-size: 9.5px; grid-column: 2; }
+.changes-files li { align-items: center; display: grid; font-size: 11px; gap: 6px; grid-template-columns: minmax(0, 1fr) auto auto 60px; padding: 3px 0; }
+.changes-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes-files small.added { color: #3f7d20; }
+.changes-files small.removed { color: #b23b3b; }
+.changes-bar { background: #f1f1ee; border-radius: 3px; display: flex; height: 6px; overflow: hidden; }
+.changes-bar .added { background: #6fae45; }
+.changes-bar .removed { background: #d65c5c; }
+.changes-since-run .diff-view { margin-top: 8px; max-height: 420px; overflow: auto; }

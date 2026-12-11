@@ -128,6 +128,36 @@ pub async fn prepare(
     Ok(Checkout { path: paths.worktree, head_sha })
 }
 
+/// Fetches the pull request's head as it is on GitHub now into the bare
+/// repository, under a ref of its own so a run's checkout isn't touched, and
+/// returns its commit. Callers hold `lock_repository` around it.
+pub async fn fetch_latest_head(
+    tools: &Tools,
+    data_dir: &Path,
+    credential_helper: &str,
+    repository: &str,
+    pull_number: u64,
+) -> Result<String, String> {
+    let bare = layout(data_dir, repository, pull_number).repository;
+    if !bare.join("HEAD").exists() {
+        return Err("This pull request hasn't been checked out yet. Run the workflow first.".into());
+    }
+    let latest = format!("refs/skillflow/latest/{pull_number}");
+    let git = Git { tools };
+    git.fetch(&bare, credential_helper, repository, &[&format!("+refs/pull/{pull_number}/head:{latest}")]).await?;
+    git.run(Some(&bare), &["rev-parse", &latest]).await
+}
+
+/// Runs git in `directory` and returns what it printed, trimmed.
+pub(super) async fn git_output(tools: &Tools, directory: &Path, args: &[&str]) -> Result<String, String> {
+    Git { tools }.run(Some(directory), args).await
+}
+
+/// Whether `directory`'s repository has `sha` as a commit.
+pub(super) async fn has_commit_in(tools: &Tools, directory: &Path, sha: &str) -> bool {
+    git_output(tools, directory, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).await.is_ok()
+}
+
 /// The commit a pull request's worktree has checked out.
 pub async fn head_sha(tools: &Tools, worktree: &Path) -> Result<String, String> {
     Git { tools }.run(Some(worktree), &["rev-parse", "HEAD"]).await
@@ -152,7 +182,7 @@ pub async fn local_changes(tools: &Tools, worktree: &Path) -> Result<String, Str
 }
 
 /// Keeps a huge diff from flooding the webview; the worktree still has it all.
-fn truncate_diff(diff: String) -> String {
+pub(super) fn truncate_diff(diff: String) -> String {
     if diff.len() <= MAX_DIFF_BYTES {
         return diff;
     }

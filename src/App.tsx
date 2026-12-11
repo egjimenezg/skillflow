@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-import { ChevronRightIcon, LockIcon, PullIcon, SearchIcon, SkillIcon, WatchIcon, WorkflowIcon } from "./components/icons";
+import { LockIcon, PullIcon, SearchIcon, SkillIcon, WatchIcon, WorkflowIcon } from "./components/icons";
 import type { ConnectedAccount } from "./features/accounts/types";
 import {
   countByFilter,
@@ -9,14 +9,14 @@ import {
   filterPullRequests,
   filters,
   involvementFilters,
-  isAuthoredBy,
-  isReviewRequested,
-  pullRequestStatus,
   reviewRequestSet,
   type Filter,
   type InvolvementFilter,
 } from "./features/pull-requests/filters";
+import { useCompletedRuns } from "./features/pull-requests/hooks/useCompletedRuns";
 import { acceptsWorkflow, pullRequestKey } from "./features/pull-requests/identity";
+import { PullRequestRow } from "./features/pull-requests/PullRequestRow";
+import { countWithNewCommits, sinceRun } from "./features/pull-requests/sinceRun";
 import { PullRequestWorkspace, type WorkspaceTab } from "./features/pull-requests/PullRequestWorkspace";
 import { filterRepositories } from "./features/repositories/filters";
 import { SkillInventory } from "./features/skills/SkillInventory";
@@ -26,7 +26,6 @@ import type { WorkspaceTarget } from "./features/watches/WatchRunRow";
 import { emptyWorkflow, nodeCount } from "./features/workflows/model/graph";
 import { useWorkflows } from "./features/workflows/hooks/useWorkflows";
 import { WorkflowsPage } from "./features/workflows/WorkflowsPage";
-import { relativeDate } from "./lib/date";
 import {
   commandErrorMessage,
   connectGitHubAccount,
@@ -71,6 +70,9 @@ function App() {
   const [activeFilter, setActiveFilter] = useState<Filter>("all");
   const [involvementFilter, setInvolvementFilter] = useState<InvolvementFilter>("everyone");
   const [reviewRequests, setReviewRequests] = useState<ReviewRequests>(noReviewRequests);
+  // Only pull requests with commits pushed since their workflow last finished.
+  const [onlyNewCommits, setOnlyNewCommits] = useState(false);
+  const { completedRuns, error: completedRunsError, reload: reloadCompletedRuns } = useCompletedRuns();
   // A template "Schedule…" in the Workflows view hands to a new review watch.
   const [scheduleTemplateId, setScheduleTemplateId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -123,10 +125,11 @@ function App() {
 
   const counts = useMemo(() => countByFilter(involvedPullRequests), [involvedPullRequests]);
 
-  const visiblePullRequests = useMemo(
-    () => filterPullRequests(involvedPullRequests, activeFilter, query),
-    [activeFilter, involvedPullRequests, query],
-  );
+  const visiblePullRequests = useMemo(() => {
+    const matching = filterPullRequests(involvedPullRequests, activeFilter, query);
+    return onlyNewCommits ? matching.filter((pr) => sinceRun(pr, completedRuns).kind === "newCommits") : matching;
+  }, [activeFilter, completedRuns, involvedPullRequests, onlyNewCommits, query]);
+  const withNewCommits = useMemo(() => countWithNewCommits(involvedPullRequests, completedRuns), [completedRuns, involvedPullRequests]);
 
   function updateActiveAccount(update: (account: ConnectedAccount) => ConnectedAccount) {
     setAccounts((current) => current.map((account) => account.id === activeAccountId ? update(account) : account));
@@ -240,9 +243,11 @@ function App() {
       ]);
       setPullRequests(results);
       setReviewRequests(requested);
+      reloadCompletedRuns();
       setHasLoaded(true);
       setOpenedPullRequest(null);
       setActiveFilter("all");
+      setOnlyNewCommits(false);
       setQuery("");
     } catch (reason) {
       setPullRequests([]);
@@ -294,10 +299,13 @@ function App() {
 
   function closeWorkspace() {
     setOpenedPullRequest(null);
+    // A run may have finished in the workspace.
+    reloadCompletedRuns();
     if (openedFromWatches) setView("watches");
   }
 
   function emptyResultsMessage() {
+    if (onlyNewCommits && !withNewCommits) return "Nothing was pushed to these pull requests since their workflows last finished.";
     if (involvedPullRequests.length) return "Try a different status or search term.";
     if (!pullRequests.length) return "The selected repositories have no open pull requests.";
     if (involvementFilter === "mine") return `@${viewerLogin} has no open pull request in the selected repositories.`;
@@ -437,23 +445,30 @@ function App() {
               <div aria-label="Filter by involvement" className="kind-toggle author-toggle" role="radiogroup">
                 {involvementFilters.map((option) => <button aria-checked={involvementFilter === option.value} className={involvementFilter === option.value ? "selected" : ""} key={option.value} onClick={() => setInvolvementFilter(option.value)} role="radio" type="button">{option.label}</button>)}
               </div>
+              <button
+                aria-pressed={onlyNewCommits}
+                className={`new-commits-filter ${onlyNewCommits ? "selected" : ""} ${withNewCommits ? "has-some" : ""}`}
+                onClick={() => setOnlyNewCommits(!onlyNewCommits)}
+                title={completedRunsError ?? "Pull requests with commits pushed after their workflow last finished"}
+                type="button"
+              >
+                New since your run<span>{withNewCommits}</span>
+              </button>
               <div className="search-box"><SearchIcon /><input aria-label="Search pull requests" onChange={(event) => setQuery(event.target.value)} placeholder="Search pull requests…" value={query} /></div>
             </div>
             <div className="pr-list">
-              {visiblePullRequests.length ? visiblePullRequests.map((pr) => {
-                const status = pullRequestStatus(pr);
-                const assignedSkills = nodeCount(workflows[pullRequestKey(pr)] ?? emptyWorkflow);
-                const watchedRun = startedRuns.get(pullRequestKey(pr));
-                return (
-                  <button className="pr-row" key={pr.id} onClick={() => openPullRequest(pr)} title={acceptsWorkflow(pr) ? "Configure this pull request's skill workflow" : "Open on GitHub"} type="button">
-                    <div className={`pr-status ${status}`}><PullIcon size={18} /></div>
-                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}{assignedSkills > 0 && <span className="workflow-badge">{assignedSkills} skill{assignedSkills === 1 ? "" : "s"}</span>}{watchedRun && <span className={`watch-badge ${watchedRun.state}`} title={`A review watch ran ${watchedRun.templateName ?? "a template"} on it ${relativeDate(watchedRun.startedAt)}`}><WatchIcon size={10} />Watch</span>}</div><p>{pr.repository_full_name} · #{pr.number} · <span className="pr-author"><img alt="" src={pr.user.avatar_url} />{isAuthoredBy(pr, viewerLogin) ? "you" : `@${pr.user.login}`}</span> · opened {relativeDate(pr.created_at)}{isReviewRequested(pr, reviewRequests.keys) && <> · <span className="review-requested">your review requested</span></>}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
-                    <span className={`state-label ${status}`}><span />{status}</span>
-                    <span className="updated">Updated {relativeDate(pr.updated_at)}</span>
-                    <ChevronRightIcon />
-                  </button>
-                );
-              }) : <div className="empty-results"><PullIcon size={26} /><h3>No matching pull requests</h3><p>{emptyResultsMessage()}</p></div>}
+              {visiblePullRequests.length ? visiblePullRequests.map((pr) => (
+                <PullRequestRow
+                  assignedSkills={nodeCount(workflows[pullRequestKey(pr)] ?? emptyWorkflow)}
+                  completedRuns={completedRuns}
+                  key={pr.id}
+                  onOpen={() => openPullRequest(pr)}
+                  pullRequest={pr}
+                  reviewRequests={reviewRequests.keys}
+                  viewerLogin={viewerLogin}
+                  watchedRun={startedRuns.get(pullRequestKey(pr))}
+                />
+              )) : <div className="empty-results"><PullIcon size={26} /><h3>No matching pull requests</h3><p>{emptyResultsMessage()}</p></div>}
             </div>
           </section>
         )}
