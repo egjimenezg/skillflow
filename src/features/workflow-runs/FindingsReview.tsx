@@ -5,13 +5,16 @@ import type { PublishedReview, PullRequest, PushedCommit } from "../../lib/tauri
 import { ApplicationDetails } from "./ApplicationDetails";
 import { CodeExcerptView } from "./CodeExcerptView";
 import { DiffView } from "./DiffView";
+import { DoubleCheckPanel } from "./DoubleCheckPanel";
 import { FailureTrace } from "./FailureTrace";
 import { useCodeExcerpts } from "./hooks/useCodeExcerpts";
 import { PublishReviewDialog } from "./PublishReviewDialog";
 import { checkoutSha, pendingReview, plannedFindings } from "./runsReducer";
 import type {
-  Finding, FindingDecision, FindingPlan, FindingResult, FindingReview, FindingSeverity, WorkflowRun,
+  Finding, FindingCheck, FindingDecision, FindingPlan, FindingResult, FindingReview, WorkflowRun,
 } from "./types";
+import { severityLabels, severityOrder } from "./verdict";
+import { VerdictSummary } from "./VerdictSummary";
 
 type DecisionFilter = "all" | "pending" | "fix" | "comment" | "later" | "rejected";
 
@@ -29,10 +32,6 @@ const planOptions: { value: FindingPlan; label: string; hint: string }[] = [
   { value: "comment", label: "Comment for author", hint: "Published on the pull request for its author to address." },
   { value: "later", label: "Later", hint: "Kept accepted, with nothing planned yet." },
 ];
-
-const severityOrder: FindingSeverity[] = ["important", "minor", "nit"];
-
-const severityLabels: Record<FindingSeverity, string> = { important: "Important", minor: "Minor", nit: "Nit" };
 
 function filterOf(review: FindingReview): Exclude<DecisionFilter, "all"> {
   return review.decision === "accepted" ? review.plan : review.decision;
@@ -87,7 +86,13 @@ function FindingCode({ finding, repository, commit }: { finding: Finding; reposi
   );
 }
 
-function FindingDetail({ finding, repository, commit, review, result, publishedIn, onDecide, onPlan }: {
+/** The skill's own word for the finding, when it says more than the severity does. */
+function skillLabel(finding: Finding) {
+  const label = finding.label?.trim();
+  return label && label.toLowerCase() !== severityLabels[finding.severity].toLowerCase() ? label : null;
+}
+
+function FindingDetail({ finding, repository, commit, review, result, publishedIn, check, checkBlocker, onDecide, onPlan, onDoubleCheck, onCancelCheck }: {
   finding: Finding;
   repository: string;
   /** The commit the review saw, which the finding's lines refer to. */
@@ -95,13 +100,20 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
   review: FindingReview;
   result: FindingResult | undefined;
   publishedIn: string | undefined;
+  check: FindingCheck | undefined;
+  /** Why it can't be double-checked now, if it can't. */
+  checkBlocker: string | null;
   onDecide: (decision: FindingDecision) => void;
   onPlan: (plan: FindingPlan) => void;
+  onDoubleCheck: () => void;
+  onCancelCheck: (checkId: string) => void;
 }) {
+  const label = skillLabel(finding);
   return (
     <article className="finding-detail" aria-labelledby="finding-title">
       <div className="finding-meta">
         <span className={`severity-badge ${finding.severity}`}>{severityLabels[finding.severity]}</span>
+        {label && <span className="label-badge" title={`What ${finding.skillName} called it`}>{label}</span>}
         <span className="category-badge">{finding.category}</span>
         <span className="finding-source">from {finding.skillName}</span>
       </div>
@@ -109,6 +121,15 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
       <code className="finding-location">{finding.file}:{finding.line}</code>
       <p className="finding-explanation">{finding.explanation}</p>
       <FindingCode commit={commit} finding={finding} key={finding.id} repository={repository} />
+      <DoubleCheckPanel
+        blocker={checkBlocker}
+        check={check}
+        commit={commit}
+        key={`check-${finding.id}`}
+        onCancel={onCancelCheck}
+        onStart={onDoubleCheck}
+        repository={repository}
+      />
       {result && (
         <p className={`application-result ${result.addressed ? "addressed" : "not-addressed"}`}>
           <strong>{result.addressed ? "Addressed by Claude Code:" : "Not addressed:"}</strong> {result.note}
@@ -156,7 +177,7 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
  * fix the ones planned for a fix, or publish the others for the author.
  */
 export function FindingsReview({
-  pullRequest, run, running, applying, onDecide, onPlan, onApply, onCancelApply, onPublished, onPushed,
+  pullRequest, run, running, applying, onDecide, onPlan, onApply, onCancelApply, onPublished, onPushed, onDoubleCheck, onCancelCheck,
 }: {
   pullRequest: PullRequest;
   run: WorkflowRun;
@@ -168,6 +189,8 @@ export function FindingsReview({
   onCancelApply: (applicationId: string) => void;
   onPublished: (review: PublishedReview) => void;
   onPushed: (commit: PushedCommit) => void;
+  onDoubleCheck: (finding: Finding) => void;
+  onCancelCheck: (checkId: string) => void;
 }) {
   const [filter, setFilter] = useState<DecisionFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -199,17 +222,23 @@ export function FindingsReview({
     );
   }
 
+  const verdict = <VerdictSummary findings={run.findings} running={running} steps={run.steps} />;
+
   if (!run.findings.length) {
     return (
-      <div className="panel"><div className="no-repositories">
-        <h3>{running ? "Waiting for review skills…" : "No findings"}</h3>
-        <p>{running ? "Findings appear here as each review skill finishes." : "The review skills in this run reported nothing."}</p>
-      </div></div>
+      <div className="findings-layout">
+        {verdict}
+        <div className="panel findings-empty"><div className="no-repositories">
+          <h3>{running ? "Waiting for review skills…" : "No findings"}</h3>
+          <p>{running ? "Findings appear here as each review skill finishes." : "The review skills in this run reported nothing."}</p>
+        </div></div>
+      </div>
     );
   }
 
   return (
     <div className="findings-layout">
+      {verdict}
       <section className="panel findings-list-panel" aria-label="Findings">
         <div className="findings-toolbar">
           <div className="filter-tabs" role="tablist" aria-label="Filter findings">
@@ -233,7 +262,7 @@ export function FindingsReview({
                 const chip = chipFor(review, resultOf(finding.id), Boolean(run.publishedIn[finding.id]));
                 return (
                   <button aria-current={selected?.id === finding.id} className={`finding-row ${selected?.id === finding.id ? "selected" : ""} ${review.decision}`} key={finding.id} onClick={() => setSelectedId(finding.id)} type="button">
-                    <span className={`severity-dot ${finding.severity}`} title={severityLabels[finding.severity]} />
+                    <span className={`severity-dot ${finding.severity}`} title={[severityLabels[finding.severity], skillLabel(finding)].filter(Boolean).join(" · ")} />
                     <span className="finding-row-text">
                       <strong>{finding.title}</strong>
                       <small>{finding.file}:{finding.line}</small>
@@ -258,6 +287,10 @@ export function FindingsReview({
             repository={pullRequest.repository_full_name}
             result={resultOf(selected.id)}
             review={reviewOf(selected.id)}
+            check={run.checks[selected.id]}
+            checkBlocker={run.headSha ? null : "The run never checked the pull request out."}
+            onDoubleCheck={() => onDoubleCheck(selected)}
+            onCancelCheck={onCancelCheck}
           />
         ) : <div className="no-repositories"><h3>Select a finding</h3></div>}
       </section>

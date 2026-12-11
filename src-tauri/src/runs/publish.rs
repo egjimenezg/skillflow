@@ -185,6 +185,7 @@ fn new_side_start(range: &str) -> Option<u32> {
 
 fn severity_label(severity: Severity) -> &'static str {
     match severity {
+        Severity::Critical => "Critical",
         Severity::Important => "Important",
         Severity::Minor => "Minor",
         Severity::Nit => "Nit",

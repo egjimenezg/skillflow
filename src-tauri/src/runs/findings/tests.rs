@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::{from_structured_output, report_schema, Finding, Severity, SuggestedChange, TraceStep};
+use super::{from_structured_output, report_schema, Decision, Finding, Severity, SuggestedChange, TraceStep, Verdict};
 
 #[test]
 fn attaches_the_step_identity_to_each_reported_finding() {
@@ -20,15 +20,16 @@ fn attaches_the_step_identity_to_each_reported_finding() {
         }]
     });
 
-    let findings = from_structured_output(&output, "run-1", "node-a", "code-review").unwrap();
+    let report = from_structured_output(&output, "run-1", "node-a", "code-review").unwrap();
 
     assert_eq!(
-        findings,
+        report.findings,
         vec![Finding {
             id: "run-1:node-a:0".into(),
             node_id: "node-a".into(),
             skill_name: "code-review".into(),
             severity: Severity::Important,
+            label: None,
             category: "correctness".into(),
             title: "add subtracts".into(),
             explanation: "add(2, 3) returns -1.".into(),
@@ -68,6 +69,7 @@ fn serializes_findings_with_the_webview_field_names() {
         "s",
     )
     .unwrap()
+    .findings
     .remove(0);
 
     let keys: Vec<String> = serde_json::to_value(finding)
@@ -80,7 +82,7 @@ fn serializes_findings_with_the_webview_field_names() {
 
     assert_eq!(
         keys,
-        ["category", "explanation", "file", "id", "line", "nodeId", "severity", "skillName", "suggestedChange", "title", "trace"]
+        ["category", "explanation", "file", "id", "label", "line", "nodeId", "severity", "skillName", "suggestedChange", "title", "trace"]
     );
 }
 
@@ -90,8 +92,9 @@ fn schema_is_valid_json_requiring_every_finding_field() {
 
     assert_eq!(
         schema.pointer("/properties/findings/items/required"),
-        Some(&json!(["severity", "category", "title", "explanation", "file", "line", "suggestedChange", "trace"]))
+        Some(&json!(["severity", "label", "category", "title", "explanation", "file", "line", "suggestedChange", "trace"]))
     );
+    assert_eq!(schema.pointer("/required"), Some(&json!(["verdict", "findings"])));
 }
 
 #[test]
@@ -104,7 +107,7 @@ fn keeps_only_trace_steps_that_name_a_line() {
         "file": "a.rs", "line": 9, "suggestedChange": null, "trace": trace
     }] });
 
-    let finding = from_structured_output(&output, "r", "n", "s").unwrap().remove(0);
+    let finding = from_structured_output(&output, "r", "n", "s").unwrap().findings.remove(0);
 
     assert_eq!(finding.trace.iter().map(|step| step.line).collect::<Vec<_>>(), (1..=8).collect::<Vec<_>>());
 }
@@ -116,5 +119,74 @@ fn accepts_a_finding_reported_without_a_trace() {
         "file": "a.ts", "line": 1, "suggestedChange": null
     }] });
 
-    assert_eq!(from_structured_output(&output, "r", "n", "s").unwrap()[0].trace, Vec::new());
+    assert_eq!(from_structured_output(&output, "r", "n", "s").unwrap().findings[0].trace, Vec::new());
+}
+
+fn finding_of(severity: &str, label: serde_json::Value) -> Value {
+    json!({
+        "severity": severity, "label": label, "category": "correctness", "title": "t", "explanation": "e",
+        "file": "a.rs", "line": 1, "suggestedChange": null, "trace": []
+    })
+}
+
+#[test]
+fn keeps_the_skills_own_label_for_a_finding() {
+    let output = json!({ "verdict": null, "findings": [
+        finding_of("critical", json!("  Required ")),
+        finding_of("minor", json!(" ")),
+        finding_of("minor", json!("x".repeat(41))),
+        finding_of("nit", Value::Null),
+    ] });
+
+    let report = from_structured_output(&output, "r", "n", "s").unwrap();
+
+    assert_eq!(
+        report.findings.iter().map(|finding| (finding.severity, finding.label.clone())).collect::<Vec<_>>(),
+        vec![
+            (Severity::Critical, Some("Required".to_string())),
+            (Severity::Minor, None),
+            (Severity::Minor, None),
+            (Severity::Nit, None),
+        ]
+    );
+}
+
+#[test]
+fn keeps_the_verdict_the_skill_gave() {
+    let output = json!({
+        "verdict": { "decision": "approve", "reason": " Looks good once the nit is fixed. " },
+        "findings": [finding_of("nit", Value::Null)]
+    });
+
+    assert_eq!(
+        from_structured_output(&output, "r", "n", "s").unwrap().verdict,
+        Verdict { decision: Decision::Approve, reason: "Looks good once the nit is fixed.".into(), from_skill: true }
+    );
+}
+
+#[test]
+fn works_out_a_verdict_from_the_findings_when_the_skill_gave_none() {
+    let verdict_for = |findings: Vec<Value>| {
+        from_structured_output(&json!({ "verdict": null, "findings": findings }), "r", "n", "s").unwrap().verdict
+    };
+
+    assert_eq!(
+        [
+            verdict_for(vec![finding_of("critical", Value::Null), finding_of("important", Value::Null), finding_of("nit", Value::Null)]),
+            verdict_for(vec![finding_of("minor", Value::Null)]),
+            verdict_for(vec![]),
+        ],
+        [
+            Verdict { decision: Decision::RequestChanges, reason: "2 critical or important findings.".into(), from_skill: false },
+            Verdict { decision: Decision::Comment, reason: "1 minor finding or nit, none blocking.".into(), from_skill: false },
+            Verdict { decision: Decision::Approve, reason: "No findings.".into(), from_skill: false },
+        ]
+    );
+}
+
+#[test]
+fn a_verdict_without_a_reason_is_worked_out_instead() {
+    let output = json!({ "verdict": { "decision": "approve", "reason": "  " }, "findings": [finding_of("important", Value::Null)] });
+
+    assert_eq!(from_structured_output(&output, "r", "n", "s").unwrap().verdict.decision, Decision::RequestChanges);
 }

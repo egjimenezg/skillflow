@@ -1,8 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
-  ApplicationEvent, ApplyRequest, ChangesSinceRun, CodeExcerpt, CompletedRun, DraftRequest, PublishedReview, PushedCommit, PushRequest, ReviewDraft, RunEvent,
-  RunRequest,
+  ApplicationEvent, ApplyRequest, ChangesSinceRun, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
+  PushedCommit, PushRequest, ReviewDraft, RunEvent, RunRequest,
 } from "./types";
 
 /**
@@ -53,6 +53,20 @@ export async function startFindingApplication(
   const channel = new Channel<ApplicationEvent>();
   channel.onmessage = onEvent;
   return invoke("start_finding_application", { request, onEvent: channel });
+}
+
+/**
+ * Has a fresh, read-only Claude Code session check whether one finding is
+ * real, at the commit the review saw. Resolves when it has concluded, which
+ * takes a while; what it does meanwhile arrives through `onActivity`. It
+ * doesn't keep runs or applications of the pull request waiting.
+ * @throws When it can't start, is cancelled (`cancelWorkflowRun` with its
+ * `checkId`), stops at its budget or reports nothing.
+ */
+export async function doubleCheckFinding(request: DoubleCheckRequest, onActivity: (text: string) => void): Promise<DoubleCheck> {
+  const channel = new Channel<string>();
+  channel.onmessage = onActivity;
+  return invoke("double_check_finding", { request, onActivity: channel });
 }
 
 /**

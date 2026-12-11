@@ -35,7 +35,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "ski
   const key = pullRequestKey(pullRequest);
   const { workflow, templateId, ...workflowActions } = useWorkflow(key);
   const {
-    run, running, applying, start, applyQueued, cancel, decide, planFinding, recordPublished, recordPush,
+    run, running, applying, start, applyQueued, cancel, decide, doubleCheck, planFinding, recordPublished, recordPush,
   } = useWorkflowRun(key);
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const { completedRuns, reload: reloadCompletedRuns } = useCompletedRuns();
@@ -123,6 +123,8 @@ export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "ski
           applying={applying}
           onApply={() => applyQueued(pullRequest, run)}
           onCancelApply={cancel}
+          onCancelCheck={cancel}
+          onDoubleCheck={(finding) => doubleCheck(pullRequest, run, finding)}
           onDecide={decide}
           onPlan={planFinding}
           onPublished={(review) => recordPublished(run.id, review)}

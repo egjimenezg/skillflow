@@ -1,7 +1,7 @@
 import type { PullRequestKey } from "../workflows/types";
 import type {
-  ApplicationEvent, Finding, FindingApplication, FindingDecision, FindingPlan, FindingReview, PushedCommit, RunEvent,
-  RunStep, WorkflowRun,
+  ApplicationEvent, DoubleCheck, Finding, FindingApplication, FindingCheck, FindingDecision, FindingPlan, FindingReview,
+  PushedCommit, RunEvent, RunStep, WorkflowRun,
 } from "./types";
 
 /** The latest run of each pull request's workflow. */
@@ -15,6 +15,15 @@ export type WorkflowRunsAction =
   | { type: "findingsPublished"; pullRequestKey: PullRequestKey; runId: string; findingIds: string[]; url: string }
   | { type: "checkoutPushed"; pullRequestKey: PullRequestKey; runId: string; commit: PushedCommit }
   | { type: "applicationStarted"; pullRequestKey: PullRequestKey; runId: string; application: FindingApplication }
+  | { type: "checkStarted"; pullRequestKey: PullRequestKey; runId: string; findingId: string; checkId: string }
+  | { type: "checkActivity"; pullRequestKey: PullRequestKey; findingId: string; checkId: string; text: string }
+  | {
+    type: "checkFinished";
+    pullRequestKey: PullRequestKey;
+    findingId: string;
+    checkId: string;
+    outcome: { result: DoubleCheck } | { error: string };
+  }
   | {
     type: "applicationProgressed";
     pullRequestKey: PullRequestKey;
@@ -41,13 +50,14 @@ export function newRun({ id, pullRequestKey, steps, startedByWatch = null }: {
     error: null,
     steps: steps.map(({ nodeId, skillName, kind }) => ({
       nodeId, skillName, kind, status: "waiting", summary: null, sessionId: null, activity: [], costUsd: null, asked: null,
-      startedAt: null, finishedAt: null,
+      verdict: null, startedAt: null, finishedAt: null,
     })),
     findings: [],
     reviews: {},
     application: null,
     lastPush: null,
     publishedIn: {},
+    checks: {},
     startedByWatch,
   };
 }
@@ -116,6 +126,7 @@ export function applyRunEvent(run: WorkflowRun, event: RunEvent, receivedAt: str
           asked: null,
           status: event.status,
           summary: event.summary,
+          verdict: event.verdict,
           costUsd: event.costUsd,
           finishedAt: receivedAt,
         })),
@@ -173,6 +184,12 @@ export function applyApplicationEvent(run: WorkflowRun, event: ApplicationEvent,
   }
 }
 
+/** Updates the finding's check, as long as it is still the one with this id. */
+function updateCheck(run: WorkflowRun, findingId: string, checkId: string, update: (check: FindingCheck) => FindingCheck) {
+  const check = run.checks[findingId];
+  return check?.id === checkId ? { ...run, checks: { ...run.checks, [findingId]: update(check) } } : run;
+}
+
 function updateRun(state: WorkflowRunsState, pullRequestKey: PullRequestKey, update: (run: WorkflowRun) => WorkflowRun) {
   const run = state[pullRequestKey];
   return run ? { ...state, [pullRequestKey]: update(run) } : state;
@@ -219,6 +236,28 @@ export function workflowRunsReducer(state: WorkflowRunsState, action: WorkflowRu
     case "applicationProgressed":
       if (state[action.pullRequestKey]?.application?.id !== action.applicationId) return state;
       return updateRun(state, action.pullRequestKey, (run) => applyApplicationEvent(run, action.event, action.receivedAt));
+    case "checkStarted":
+      if (state[action.pullRequestKey]?.id !== action.runId) return state;
+      return updateRun(state, action.pullRequestKey, (run) => ({
+        ...run,
+        checks: {
+          ...run.checks,
+          [action.findingId]: { id: action.checkId, status: "running", activity: [], result: null, error: null },
+        },
+      }));
+    case "checkActivity":
+      return updateRun(state, action.pullRequestKey, (run) => updateCheck(run, action.findingId, action.checkId, (check) => ({
+        ...check,
+        activity: [...check.activity, action.text].slice(-ACTIVITY_LIMIT),
+      })));
+    case "checkFinished": {
+      const { outcome } = action;
+      return updateRun(state, action.pullRequestKey, (run) => updateCheck(run, action.findingId, action.checkId, (check) => (
+        "result" in outcome
+          ? { ...check, status: "done", result: outcome.result, error: null }
+          : { ...check, status: "failed", result: null, error: outcome.error }
+      )));
+    }
   }
 }
 
@@ -243,8 +282,9 @@ export function checkoutSha(run: WorkflowRun) {
   return run.lastPush?.commitSha ?? run.headSha;
 }
 
-/** What the run's steps and its latest application cost together. */
+/** What the run's steps, its latest application and its findings' double-checks cost together. */
 export function totalCostUsd(run: WorkflowRun) {
   const stepsCost = run.steps.reduce((total, step) => total + (step.costUsd ?? 0), 0);
-  return stepsCost + (run.application?.costUsd ?? 0);
+  const checksCost = Object.values(run.checks).reduce((total, check) => total + (check.result?.costUsd ?? 0), 0);
+  return stepsCost + (run.application?.costUsd ?? 0) + checksCost;
 }

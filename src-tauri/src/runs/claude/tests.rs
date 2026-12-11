@@ -211,7 +211,13 @@ fn a_transform_step_reports_claudes_summary() {
 
     assert_eq!(
         finished,
-        StepResult { outcome: StepOutcome::Succeeded, summary: "Renamed three helpers.".into(), findings: vec![], cost_usd: Some(0.19) }
+        StepResult {
+            outcome: StepOutcome::Succeeded,
+            summary: "Renamed three helpers.".into(),
+            findings: vec![],
+            verdict: None,
+            cost_usd: Some(0.19),
+        }
     );
 }
 
@@ -337,13 +343,15 @@ fn traces_a_real_cross_file_bug() {
         let turn = StepTurn::Begin { command: command.into() };
         let result = finished(super::run_step(tools, &repository, turn, &step, &context, &mut cancelled, &report).await);
         println!("=> {:?} ${:?}: {}", result.outcome, result.cost_usd, result.summary);
+        println!("verdict: {:?}", result.verdict);
         for finding in &result.findings {
-            println!("[{:?}] {}:{} {}", finding.severity, finding.file, finding.line, finding.title);
+            println!("[{:?} / {:?}] {}:{} {}", finding.severity, finding.label, finding.file, finding.line, finding.title);
             for (index, step) in finding.trace.iter().enumerate() {
                 println!("    {}. {}:{} {}", index + 1, step.file, step.line, step.note);
             }
         }
         assert_eq!(result.outcome, StepOutcome::Succeeded);
+        assert!(result.verdict.is_some(), "a review step always ends with a verdict");
     });
     std::fs::remove_dir_all(&repository).unwrap();
 }

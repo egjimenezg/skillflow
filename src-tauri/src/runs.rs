@@ -8,8 +8,9 @@
 //! Afterwards, the findings the user accepted can be applied in that same
 //! worktree (`apply`), and the edits reviewed, then committed and pushed to
 //! the pull request's branch (`push_checkout`). Findings can also be
-//! published for the author as one review (`publish`). Every write to GitHub
-//! goes through the GitHub CLI's login.
+//! published for the author as one review (`publish`), or double-checked one
+//! at a time (`double_check`). Every write to GitHub goes through the GitHub
+//! CLI's login.
 //!
 //! A run starts from a pull request's workspace (`start_workflow_run`) or from
 //! a review watch (`crate::watches`); both go through `execute`. A run that
@@ -19,6 +20,7 @@ mod apply;
 mod changes;
 mod checkout;
 mod claude;
+mod double_check;
 mod excerpts;
 mod findings;
 pub mod history;
@@ -41,11 +43,12 @@ use crate::{environment, github_cli, valid_repository};
 use history::{CompletedRun, RunHistoryFile, StartedBy};
 use apply::{ApplicationEvent, ApplyRequest};
 use changes::ChangesSinceRun;
+use double_check::{DoubleCheck, DoubleCheckRequest};
 use excerpts::{Excerpt, ExcerptRequest};
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepEnd, StepProgress, StepResult, StepTurn};
 use questions::{Answers, StepQuestion};
-use findings::Finding;
+use findings::{Finding, Verdict};
 
 pub const MAX_STEPS: usize = 20;
 /// The longest input a step can be given, in characters.
@@ -132,19 +135,23 @@ pub enum RunEvent {
         status: StepOutcome,
         summary: String,
         findings: Vec<Finding>,
+        /// A review step's call on the pull request; `None` for a transform
+        /// step, or a step that didn't finish.
+        verdict: Option<Verdict>,
         cost_usd: Option<f64>,
     },
     /// Always the last event. `error` is set when the run stopped early.
     RunFinished { error: Option<String> },
 }
 
-/// Runs and finding applications in progress, each with the pull request it
-/// holds and its cancel switch.
+/// Runs, finding applications and double-checks in progress, each with its
+/// cancel switch and, unless it works apart from the checkout, the pull
+/// request it holds.
 #[derive(Default)]
 pub struct ActiveRuns(Mutex<HashMap<String, ActiveRun>>);
 
 struct ActiveRun {
-    pull_request: String,
+    pull_request: Option<String>,
     cancel: watch::Sender<bool>,
 }
 
@@ -152,11 +159,23 @@ impl ActiveRuns {
     /// One run or application per pull request at a time, because they share its worktree.
     pub fn register(&self, run_id: &str, pull_request: &str) -> Result<watch::Receiver<bool>, String> {
         let mut runs = self.0.lock().map_err(|_| "The run registry is unavailable.".to_string())?;
-        if runs.values().any(|run| run.pull_request == pull_request) {
+        if runs.values().any(|run| run.pull_request.as_deref() == Some(pull_request)) {
             return Err("Claude Code is already working on this pull request. Wait for it to finish, or cancel it.".into());
         }
         let (cancel, cancelled) = watch::channel(false);
-        runs.insert(run_id.to_string(), ActiveRun { pull_request: pull_request.to_string(), cancel });
+        runs.insert(run_id.to_string(), ActiveRun { pull_request: Some(pull_request.to_string()), cancel });
+        Ok(cancelled)
+    }
+
+    /// Work with a checkout of its own, such as a double-check: it can be
+    /// cancelled, and doesn't keep runs of its pull request waiting.
+    fn register_apart(&self, id: &str) -> Result<watch::Receiver<bool>, String> {
+        let mut runs = self.0.lock().map_err(|_| "The run registry is unavailable.".to_string())?;
+        if runs.contains_key(id) {
+            return Err("This double-check is already running.".into());
+        }
+        let (cancel, cancelled) = watch::channel(false);
+        runs.insert(id.to_string(), ActiveRun { pull_request: None, cancel });
         Ok(cancelled)
     }
 
@@ -178,7 +197,7 @@ impl ActiveRuns {
     pub fn is_busy(&self, pull_request: &str) -> bool {
         self.0
             .lock()
-            .map(|runs| runs.values().any(|run| run.pull_request == pull_request))
+            .map(|runs| runs.values().any(|run| run.pull_request.as_deref() == Some(pull_request)))
             .unwrap_or(true)
     }
 }
@@ -420,6 +439,29 @@ pub async fn changes_since_run(
     changes::since_run(&tools, &data_dir, &credential_helper, &repository, pull_number, &completed.head_sha).await
 }
 
+/// Has a fresh, read-only Claude Code session check whether one finding is
+/// real, at the commit the review saw, and resolves with what it concluded.
+/// What it does along the way arrives on `on_activity`. It works in a
+/// checkout of its own, so a run or an application of the same pull request
+/// can go on meanwhile; `cancel_workflow_run` with its `check_id` stops it.
+#[tauri::command]
+pub async fn double_check_finding(
+    app: AppHandle,
+    runs: State<'_, ActiveRuns>,
+    request: DoubleCheckRequest,
+    on_activity: Channel<String>,
+) -> Result<DoubleCheck, String> {
+    double_check::validate(&request)?;
+    let data_dir = data_dir(&app)?;
+    let cancel = runs.register_apart(&request.check_id)?;
+    let activity = |text: String| {
+        let _ = on_activity.send(text);
+    };
+    let checked = double_check::check(&request, &data_dir, cancel, &activity).await;
+    runs.finish(&request.check_id);
+    checked
+}
+
 /// Hands the user's answer to a step that asked, so its run goes on.
 #[tauri::command]
 pub fn answer_step(run_id: String, node_id: String, answer: String, answers: State<'_, Answers>) -> Result<(), String> {
@@ -433,8 +475,9 @@ pub fn answer_step(run_id: String, node_id: String, answer: String, answers: Sta
     answers.answer(&run_id, &node_id, answer)
 }
 
-/// Interrupts a run's current step, or a finding application. Either still
-/// ends with its final event (`runFinished` or `finished`).
+/// Interrupts a run's current step, a finding application or a double-check.
+/// A run or an application still ends with its final event (`runFinished` or
+/// `finished`); a double-check's command fails with "cancelled".
 #[tauri::command]
 pub fn cancel_workflow_run(run_id: String, runs: State<'_, ActiveRuns>) {
     runs.cancel(&run_id);
@@ -557,6 +600,7 @@ async fn run_workflow(
             status: outcome,
             summary: result.summary,
             findings: result.findings,
+            verdict: result.verdict,
             cost_usd: result.cost_usd,
         });
         match outcome {

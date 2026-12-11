@@ -2,14 +2,14 @@ import { createContext, useCallback, useMemo, useReducer, type ReactNode } from 
 
 import { commandErrorMessage } from "../../lib/tauri/github";
 import type { ApplicationEvent, PullRequest, RunEvent } from "../../lib/tauri/types";
-import { startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
+import { doubleCheckFinding, startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
 import { pullRequestKey } from "../pull-requests/identity";
 import { executionOrder } from "../workflows/model/graph";
 import type { Workflow } from "../workflows/types";
 import {
   checkoutSha, newRun, plannedFindings, workflowRunsReducer, type WorkflowRunsAction, type WorkflowRunsState,
 } from "./runsReducer";
-import type { FindingApplication, WorkflowRun } from "./types";
+import type { Finding, FindingApplication, WorkflowRun } from "./types";
 
 /** The pull request a run works on, and the account whose token fetches it. */
 export type RunTarget = { pullRequest: PullRequest; accountId: number };
@@ -19,6 +19,7 @@ export type WorkflowRunsContextValue = {
   dispatch: (action: WorkflowRunsAction) => void;
   startRun: (target: RunTarget, workflow: Workflow) => void;
   applyFindings: (pullRequest: PullRequest, run: WorkflowRun) => void;
+  doubleCheck: (pullRequest: PullRequest, run: WorkflowRun, finding: Finding) => void;
 };
 
 /** Read it through the hooks in `hooks/`, not directly. */
@@ -101,6 +102,34 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const value = useMemo(() => ({ runs, dispatch, startRun, applyFindings }), [runs, startRun, applyFindings]);
+  const doubleCheck = useCallback((pullRequest: PullRequest, run: WorkflowRun, finding: Finding) => {
+    const key = pullRequestKey(pullRequest);
+    const checkId = crypto.randomUUID();
+    const ids = { pullRequestKey: key, findingId: finding.id, checkId };
+
+    dispatch({ type: "checkStarted", runId: run.id, ...ids });
+    const { severity, title, explanation, file, line, trace } = finding;
+    doubleCheckFinding(
+      {
+        checkId,
+        repository: pullRequest.repository_full_name,
+        pullNumber: pullRequest.number,
+        baseRef: pullRequest.base.ref,
+        commit: run.headSha ?? "",
+        finding: { severity, title, explanation, file, line, trace },
+      },
+      (text) => dispatch({ type: "checkActivity", text, ...ids }),
+    ).then(
+      (result) => dispatch({ type: "checkFinished", outcome: { result }, ...ids }),
+      (reason) => dispatch({
+        type: "checkFinished", outcome: { error: commandErrorMessage(reason, "The double-check could not run.") }, ...ids,
+      }),
+    );
+  }, []);
+
+  const value = useMemo(
+    () => ({ runs, dispatch, startRun, applyFindings, doubleCheck }),
+    [runs, startRun, applyFindings, doubleCheck],
+  );
   return <WorkflowRunsContext.Provider value={value}>{children}</WorkflowRunsContext.Provider>;
 }

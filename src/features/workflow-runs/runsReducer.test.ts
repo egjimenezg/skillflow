@@ -4,7 +4,7 @@ import type { PullRequestKey } from "../workflows/types";
 import {
   ACTIVITY_LIMIT, checkoutSha, plannedFindings, totalCostUsd, workflowRunsReducer, type WorkflowRunsState,
 } from "./runsReducer";
-import type { ApplicationEvent, Finding, FindingApplication, RunEvent, RunStep, WorkflowRun } from "./types";
+import type { ApplicationEvent, DoubleCheck, Finding, FindingApplication, RunEvent, RunStep, WorkflowRun } from "./types";
 
 const pullRequestKey: PullRequestKey = "octo/app#7";
 
@@ -13,6 +13,7 @@ const finding: Finding = {
   nodeId: "review",
   skillName: "code-review",
   severity: "minor",
+  label: null,
   category: "correctness",
   title: "Off by one",
   explanation: "The loop skips the last item.",
@@ -27,7 +28,8 @@ const receivedAt = "2026-12-02T10:01:00Z";
 function step(nodeId: string, overrides: Partial<RunStep> = {}): RunStep {
   return {
     nodeId, skillName: nodeId, kind: "review", status: "waiting",
-    summary: null, sessionId: null, activity: [], costUsd: null, asked: null, startedAt: null, finishedAt: null, ...overrides,
+    summary: null, sessionId: null, activity: [], costUsd: null, asked: null, verdict: null, startedAt: null, finishedAt: null,
+    ...overrides,
   };
 }
 
@@ -48,6 +50,7 @@ function stateWithRun(overrides: Partial<WorkflowRun> = {}): WorkflowRunsState {
       application: null,
       lastPush: null,
       publishedIn: {},
+      checks: {},
       startedByWatch: null,
       ...overrides,
     },
@@ -88,9 +91,10 @@ function reviewOf(state: WorkflowRunsState) {
 }
 
 describe("workflowRunsReducer", () => {
-  it("adds a finished step's findings as pending reviews", () => {
+  it("adds a finished step's findings as pending reviews, and keeps its verdict", () => {
+    const verdict = { decision: "comment", reason: "1 minor finding or nit, none blocking.", fromSkill: false } as const;
     const state = progress(stateWithRun(), {
-      type: "stepFinished", nodeId: "review", status: "succeeded", summary: "1 finding", findings: [finding], costUsd: 0.2,
+      type: "stepFinished", nodeId: "review", status: "succeeded", summary: "1 finding", findings: [finding], verdict, costUsd: 0.2,
     });
 
     expect({
@@ -98,7 +102,7 @@ describe("workflowRunsReducer", () => {
       findings: state[pullRequestKey]?.findings,
       review: reviewOf(state),
     }).toEqual({
-      step: step("review", { skillName: "code-review", status: "succeeded", summary: "1 finding", costUsd: 0.2, finishedAt: receivedAt }),
+      step: step("review", { skillName: "code-review", status: "succeeded", summary: "1 finding", verdict, costUsd: 0.2, finishedAt: receivedAt }),
       findings: [finding],
       review: { decision: "pending", plan: "later" },
     });
@@ -109,7 +113,7 @@ describe("workflowRunsReducer", () => {
 
     const running = progress(waiting, { type: "stepStarted", nodeId: "review" });
     const finished = progress(running, {
-      type: "stepFinished", nodeId: "review", status: "succeeded", summary: "", costUsd: 0.4, findings: [],
+      type: "stepFinished", nodeId: "review", status: "succeeded", summary: "", costUsd: 0.4, findings: [], verdict: null,
     });
 
     expect([running[pullRequestKey]?.steps[0].startedAt, finished[pullRequestKey]?.steps[0].finishedAt]).toEqual([receivedAt, receivedAt]);
@@ -275,5 +279,46 @@ describe("workflowRunsReducer", () => {
       sessionId: state[pullRequestKey]?.application?.sessionId,
       activity: state[pullRequestKey]?.application?.activity,
     }).toEqual({ sessionId: "s-9", activity: ["Edit src/loop.ts"] });
+  });
+});
+
+describe("double-checks", () => {
+  const ids = { pullRequestKey, findingId: finding.id, checkId: "check-1" };
+  const result: DoubleCheck = { verdict: "refuted", reasoning: "The caller checks first.", evidence: [], costUsd: 0.5 };
+
+  function started() {
+    return workflowRunsReducer(stateWithRun({ findings: [finding] }), { type: "checkStarted", runId: "run-1", ...ids });
+  }
+
+  it("follows a check from its start to its result, and counts what it cost", () => {
+    const busy = workflowRunsReducer(started(), { type: "checkActivity", text: "Read src/loop.ts", ...ids });
+    const done = workflowRunsReducer(busy, { type: "checkFinished", outcome: { result }, ...ids });
+
+    expect({
+      busy: busy[pullRequestKey]?.checks[finding.id],
+      done: done[pullRequestKey]?.checks[finding.id],
+      cost: totalCostUsd(done[pullRequestKey]!),
+    }).toEqual({
+      busy: { id: "check-1", status: "running", activity: ["Read src/loop.ts"], result: null, error: null },
+      done: { id: "check-1", status: "done", activity: ["Read src/loop.ts"], result, error: null },
+      cost: 0.5,
+    });
+  });
+
+  it("keeps why a check gave no answer", () => {
+    const failed = workflowRunsReducer(started(), { type: "checkFinished", outcome: { error: "The double-check was cancelled." }, ...ids });
+
+    expect(failed[pullRequestKey]?.checks[finding.id]).toEqual({
+      id: "check-1", status: "failed", activity: [], result: null, error: "The double-check was cancelled.",
+    });
+  });
+
+  it("ignores a check that was replaced by a newer one, or that belongs to an older run", () => {
+    const state = started();
+
+    expect({
+      replaced: workflowRunsReducer(state, { type: "checkFinished", outcome: { result }, ...ids, checkId: "check-0" }),
+      olderRun: workflowRunsReducer(state, { type: "checkStarted", runId: "run-0", ...ids, checkId: "check-2" }),
+    }).toEqual({ replaced: state, olderRun: state });
   });
 });

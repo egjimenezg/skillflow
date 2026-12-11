@@ -282,6 +282,7 @@ pub fn run() {
             runs::start_workflow_run,
             runs::cancel_workflow_run,
             runs::answer_step,
+            runs::double_check_finding,
             runs::list_completed_runs,
             runs::changes_since_run,
             runs::start_finding_application,

@@ -16,12 +16,14 @@ use tokio::sync::watch;
 use tokio::time::{sleep_until, Instant};
 
 use crate::environment::Tools;
-use super::findings::{from_structured_output, report_schema, Finding};
+use super::findings::{from_structured_output, report_schema, Finding, Verdict};
 use super::questions::{self, StepQuestion};
 use super::{RunStepRequest, SkillKind, StepOutcome};
 
 /// Each step's spending cap, enforced by Claude Code itself.
 pub const STEP_BUDGET_USD: &str = "5";
+/// A double-check reads around one finding, so it gets a smaller cap than a step.
+pub const DOUBLE_CHECK_BUDGET_USD: &str = "2";
 /// How long a step gets to end its turn after an interrupt before it is killed.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
 const ACTIVITY_LENGTH: usize = 140;
@@ -51,16 +53,24 @@ pub struct StepResult {
     pub outcome: StepOutcome,
     pub summary: String,
     pub findings: Vec<Finding>,
+    /// A review step's call on the pull request, once it reported.
+    pub verdict: Option<Verdict>,
     pub cost_usd: Option<f64>,
 }
 
 impl StepResult {
     pub fn failed(summary: impl Into<String>, cost_usd: Option<f64>) -> Self {
-        StepResult { outcome: StepOutcome::Failed, summary: summary.into(), findings: Vec::new(), cost_usd }
+        StepResult { outcome: StepOutcome::Failed, summary: summary.into(), findings: Vec::new(), verdict: None, cost_usd }
     }
 
     pub fn cancelled(cost_usd: Option<f64>) -> Self {
-        StepResult { outcome: StepOutcome::Cancelled, summary: "Cancelled.".into(), findings: Vec::new(), cost_usd }
+        StepResult {
+            outcome: StepOutcome::Cancelled,
+            summary: "Cancelled.".into(),
+            findings: Vec::new(),
+            verdict: None,
+            cost_usd,
+        }
     }
 
     /// Also charged with what the step's earlier turns cost, before it asked the user.
@@ -202,11 +212,14 @@ pub fn report_arguments(session_id: &str, context: &StepContext) -> Vec<String> 
 }
 
 const REPORT_PROMPT: &str = "Report every finding from your review above through the structured output tool, exactly \
-     as you found them, with file paths relative to the repository root. For a finding about how the code behaves, \
-     include the steps that lead to it as its trace. Report an empty list if there were none.";
+     as you found them, with file paths relative to the repository root. Leave none out, whatever you called it \
+     (required, blocking, suggestion, nit): give each the severity that matches, and the word you used for it as its \
+     label. For a finding about how the code behaves, include the steps that lead to it as its trace. If your review \
+     gave an overall verdict, such as approve or request changes, report it as the verdict; otherwise leave the \
+     verdict null. Report an empty list if there were no findings.";
 
 fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
-    let mut arguments = session_arguments(prompt, step_instructions(kind, context));
+    let mut arguments = session_arguments(prompt, step_instructions(kind, context), STEP_BUDGET_USD);
     match kind {
         SkillKind::Review => {
             arguments.extend(read_only_arguments());
@@ -220,14 +233,23 @@ fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<S
 /// A session that edits files to address accepted findings, then reports on
 /// each one through `results_schema`.
 pub fn application_arguments(prompt: &str, context: &StepContext, results_schema: String) -> Vec<String> {
-    let mut arguments = session_arguments(prompt, application_instructions(context));
+    let mut arguments = session_arguments(prompt, application_instructions(context), STEP_BUDGET_USD);
     arguments.extend(editing_arguments());
     arguments.extend(["--json-schema".into(), results_schema]);
     arguments
 }
 
+/// A fresh, read-only session that checks one finding and reports through
+/// `verdict_schema`. It never resumes the review that reported the finding.
+pub fn double_check_arguments(prompt: &str, context: &StepContext, verdict_schema: String) -> Vec<String> {
+    let mut arguments = session_arguments(prompt, double_check_instructions(context), DOUBLE_CHECK_BUDGET_USD);
+    arguments.extend(read_only_arguments());
+    arguments.extend(["--json-schema".into(), verdict_schema]);
+    arguments
+}
+
 /// What every unattended turn runs with, whatever it is allowed to do.
-fn session_arguments(prompt: &str, instructions: String) -> Vec<String> {
+fn session_arguments(prompt: &str, instructions: String, budget_usd: &str) -> Vec<String> {
     let mut arguments: Vec<String> = vec![
         "-p".into(),
         prompt.into(),
@@ -237,7 +259,7 @@ fn session_arguments(prompt: &str, instructions: String) -> Vec<String> {
         "--append-system-prompt".into(),
         instructions,
         "--max-budget-usd".into(),
-        STEP_BUDGET_USD.into(),
+        budget_usd.into(),
         // Nobody can approve anything mid-run; deny instead of waiting.
         "--permission-prompts".into(),
         "none".into(),
@@ -276,9 +298,12 @@ fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
     };
     let task = match kind {
         SkillKind::Review => {
-            "Report every finding through the structured output, with file paths relative to the repository root. \
+            "Report every finding through the structured output, with file paths relative to the repository root, \
+             and keep the skill's own word for how serious each one is as its label. \
              Include a suggestedChange only when the fix is clear. For a finding about how the code behaves, \
-             fill its trace with the few steps that lead to the problem, ending where it goes wrong. Don't edit files."
+             fill its trace with the few steps that lead to the problem, ending where it goes wrong. \
+             Report the skill's overall verdict on the pull request if it gives one, otherwise leave the verdict null. \
+             Don't edit files."
         }
         SkillKind::Transform => {
             "Edit files in place to apply the skill. Don't commit, push or open pull requests. \
@@ -297,6 +322,16 @@ fn application_instructions(context: &StepContext) -> String {
          Address only the listed findings, with the smallest change that fixes each, and make no unrelated changes. \
          If a finding is wrong, or can't be addressed safely, leave it and say why. \
          Edit files in place. Don't commit, push or open pull requests.",
+        context.repository, context.pull_number, context.base_ref
+    )
+}
+
+fn double_check_instructions(context: &StepContext) -> String {
+    format!(
+        "Skillflow is double-checking one finding that a code review reported on GitHub pull request {}#{}. \
+         The working directory is a checkout of the commit that was reviewed, and the pull request's changes are \
+         `git diff origin/{}...HEAD`. Nobody can answer questions or approve actions during this check. \
+         Don't edit files.",
         context.repository, context.pull_number, context.base_ref
     )
 }
@@ -403,6 +438,7 @@ pub fn finish_step(
             outcome: StepOutcome::Succeeded,
             summary: truncate(result.text.trim(), SUMMARY_LENGTH),
             findings: Vec::new(),
+            verdict: None,
             cost_usd,
         },
         SkillKind::Review => {
@@ -410,10 +446,15 @@ pub fn finish_step(
                 return StepResult::failed("The skill finished without reporting findings.", cost_usd);
             };
             match from_structured_output(output, context.run_id, &step.node_id, &step.skill_name) {
-                Ok(findings) => StepResult {
+                Ok(report) => StepResult {
                     outcome: StepOutcome::Succeeded,
-                    summary: format!("Reported {} finding{}.", findings.len(), if findings.len() == 1 { "" } else { "s" }),
-                    findings,
+                    summary: format!(
+                        "Reported {} finding{}.",
+                        report.findings.len(),
+                        if report.findings.len() == 1 { "" } else { "s" }
+                    ),
+                    findings: report.findings,
+                    verdict: Some(report.verdict),
                     cost_usd,
                 },
                 Err(message) => StepResult::failed(message, cost_usd),

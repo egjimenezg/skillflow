@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use super::findings::{Decision, Verdict};
 use super::{validate, valid_branch_name, valid_skill_name, ActiveRuns, RunEvent, RunRequest, StepOutcome};
 
 fn request(overrides: serde_json::Value) -> RunRequest {
@@ -86,12 +87,17 @@ fn events_serialize_with_the_webview_tag_and_field_names() {
         status: StepOutcome::Succeeded,
         summary: "Done.".into(),
         findings: Vec::new(),
+        verdict: Some(Verdict { decision: Decision::RequestChanges, reason: "One blocker.".into(), from_skill: true }),
         cost_usd: Some(0.25),
     };
 
     assert_eq!(
         serde_json::to_value(event).unwrap(),
-        json!({ "type": "stepFinished", "nodeId": "a1", "status": "succeeded", "summary": "Done.", "findings": [], "costUsd": 0.25 })
+        json!({
+            "type": "stepFinished", "nodeId": "a1", "status": "succeeded", "summary": "Done.", "findings": [],
+            "verdict": { "decision": "requestChanges", "reason": "One blocker.", "fromSkill": true },
+            "costUsd": 0.25
+        })
     );
 }
 

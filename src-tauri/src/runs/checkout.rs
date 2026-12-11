@@ -148,6 +148,30 @@ pub async fn fetch_latest_head(
     git.run(Some(&bare), &["rev-parse", &latest]).await
 }
 
+/// Checks `commit` out from the bare repository into a worktree of its own at
+/// `path`, apart from the pull request's checkout and any edits in it.
+/// Callers hold `lock_repository` around it, and remove it afterwards with
+/// `remove_detached_worktree`.
+pub async fn add_detached_worktree(tools: &Tools, repository: &Path, path: &Path, commit: &str) -> Result<(), String> {
+    create_parent(path)?;
+    Git { tools }
+        .run(Some(repository), &["worktree", "add", "--quiet", "--detach", &display(path), commit])
+        .await
+        .map(|_| ())
+}
+
+/// Removes a worktree made by `add_detached_worktree`, from git and from disk.
+/// Callers hold `lock_repository` around it.
+pub async fn remove_detached_worktree(tools: &Tools, repository: &Path, path: &Path) -> Result<(), String> {
+    let git = Git { tools };
+    let _ = git.run(Some(repository), &["worktree", "remove", "--force", &display(path)]).await;
+    if path.exists() {
+        std::fs::remove_dir_all(path)
+            .map_err(|error| format!("Could not remove the double-check's checkout at {}: {error}", path.display()))?;
+    }
+    git.run(Some(repository), &["worktree", "prune"]).await.map(|_| ())
+}
+
 /// Runs git in `directory` and returns what it printed, trimmed.
 pub(super) async fn git_output(tools: &Tools, directory: &Path, args: &[&str]) -> Result<String, String> {
     Git { tools }.run(Some(directory), args).await

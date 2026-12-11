@@ -3,12 +3,12 @@
  * found. A run is kept separate from the workflow definition: it snapshots the
  * steps it ran, so editing the graph afterwards leaves its findings intact.
  */
-import type { Finding, FindingResult, PushedCommit, StepOutcome, StepQuestion } from "../../lib/tauri/types";
+import type { DoubleCheck, Finding, FindingResult, PushedCommit, StepOutcome, StepQuestion, StepVerdict } from "../../lib/tauri/types";
 import type { PullRequestKey, SkillKind } from "../workflows/types";
 
 export type {
-  ApplicationEvent, CodeExcerpt, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, StepQuestion, SuggestedChange,
-  TraceStep,
+  ApplicationEvent, CodeExcerpt, DoubleCheck, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, StepQuestion, StepVerdict,
+  SuggestedChange, TraceStep, VerdictDecision,
 } from "../../lib/tauri/types";
 
 /**
@@ -38,6 +38,8 @@ export type RunStep = {
   costUsd: number | null;
   /** What the step asked, while its status is `needsInput`. */
   asked: PendingQuestions | null;
+  /** A review step's call on the pull request, once it finished. */
+  verdict: StepVerdict | null;
   /** When the screen heard the step start and finish; `null` until then. */
   startedAt: string | null;
   finishedAt: string | null;
@@ -80,6 +82,18 @@ export type FindingApplication = {
   pushed: PushedCommit | null;
 };
 
+/** A fresh Claude Code session checking whether one finding is real. */
+export type FindingCheck = {
+  /** Also what cancels it. */
+  id: string;
+  status: "running" | "done" | "failed";
+  /** The most recent things it did, oldest first. */
+  activity: string[];
+  result: DoubleCheck | null;
+  /** Why it gave no result, including a cancel. */
+  error: string | null;
+};
+
 export type WorkflowRun = {
   id: string;
   pullRequestKey: PullRequestKey;
@@ -102,6 +116,8 @@ export type WorkflowRun = {
   lastPush: PushedCommit | null;
   /** The review each published finding went out in, by finding id. */
   publishedIn: Record<string, string>;
+  /** The latest double-check of each finding, by finding id. */
+  checks: Record<string, FindingCheck>;
   /** Set when a review watch started the run rather than the user. */
   startedByWatch: { watchId: string; templateName: string } | null;
 };

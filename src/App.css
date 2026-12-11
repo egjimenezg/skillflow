@@ -313,6 +313,7 @@ input::placeholder { color: #a9abb0; }
 .finding-row-text strong { color: #2b2d31; font-size: 11px; font-weight: 600; }
 .finding-row-text small { color: #94969a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; margin-top: 2px; }
 .severity-dot { border-radius: 50%; height: 8px; width: 8px; }
+.severity-dot.critical, .severity-badge.critical { background: #8f1d2c; }
 .severity-dot.important, .severity-badge.important { background: #c54d4d; }
 .severity-dot.minor, .severity-badge.minor { background: #d79a2b; }
 .severity-dot.nit, .severity-badge.nit { background: #a3a5a9; }
@@ -325,6 +326,7 @@ input::placeholder { color: #a9abb0; }
 .finding-detail { display: flex; flex-direction: column; padding: 18px 20px; }
 .finding-meta { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .severity-badge { border-radius: 4px; color: #fff; font-size: 9px; font-weight: 700; padding: 2px 6px; }
+.label-badge { border: 1px solid #dcdde0; border-radius: 4px; color: #4d5055; font-size: 9px; font-weight: 600; padding: 1px 6px; }
 .category-badge { background: #f2f2ef; border-radius: 4px; color: #5e6065; font-size: 9px; padding: 2px 6px; }
 .finding-source { color: #94969a; font-size: 9px; margin-left: auto; }
 .finding-detail h3 { color: #25272c; font-size: 15px; line-height: 1.35; margin: 0 0 8px; }
@@ -634,3 +636,39 @@ input::placeholder { color: #a9abb0; }
 .changes-bar .added { background: #6fae45; }
 .changes-bar .removed { background: #d65c5c; }
 .changes-since-run .diff-view { margin-top: 8px; max-height: 420px; overflow: auto; }
+
+/* Verdict above the findings */
+.verdict-summary { border-left: 4px solid #a3a5a9; grid-column: 1 / -1; padding: 12px 16px; }
+.verdict-summary.approve { border-left-color: #3a9550; }
+.verdict-summary.comment { border-left-color: #d79a2b; }
+.verdict-summary.requestChanges { border-left-color: #c54d4d; }
+.verdict-headline { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; }
+.verdict-headline > p { color: #2b2d31; flex: 1; font-size: 12px; font-weight: 600; margin: 0; min-width: 160px; }
+.verdict-chip { border-radius: 999px; font-size: 10px; font-weight: 700; padding: 3px 10px; white-space: nowrap; }
+.verdict-chip.small { font-size: 8.5px; padding: 2px 7px; }
+.verdict-chip.approve { background: #e7f7e9; color: #2f8044; }
+.verdict-chip.comment { background: #fbf3e2; color: #8b6a26; }
+.verdict-chip.requestChanges { background: #faeaea; color: #a54848; }
+.severity-counts { color: #5e6065; display: flex; font-size: 10.5px; gap: 12px; }
+.severity-counts > span { align-items: center; display: inline-flex; gap: 5px; }
+.verdict-source { color: #85878b; font-size: 10.5px; margin: 6px 0 0; }
+.verdict-warning { background: #fdf3e3; border-radius: 6px; color: #8a5413; font-size: 11px; margin: 8px 0 0; padding: 6px 10px; }
+.step-verdicts { display: flex; flex-direction: column; gap: 5px; list-style: none; margin: 8px 0 0; padding: 0; }
+.step-verdicts li { align-items: center; color: #5e6065; display: flex; font-size: 11px; gap: 8px; }
+.step-verdicts strong { color: #2b2d31; font-weight: 600; }
+.findings-empty { grid-column: 1 / -1; }
+
+/* Double-checking a finding */
+.double-check { border-top: 1px solid #ecece8; margin-top: 16px; padding-top: 12px; }
+.double-check-header { align-items: center; display: flex; gap: 12px; justify-content: space-between; }
+.double-check-header .application-note { margin: 0; }
+.double-check-header .inspector-label { margin: 0; }
+.double-check .select-all-button { height: 28px; white-space: nowrap; }
+.check-verdict { border-radius: 999px; font-size: 10px; font-weight: 700; padding: 3px 10px; }
+.check-verdict.confirmed { background: #faeaea; color: #a54848; }
+.check-verdict.refuted { background: #e7f7e9; color: #2f8044; }
+.check-verdict.unsure { background: #f0f0ec; color: #5e6065; }
+.check-headline { color: #2b2d31; font-size: 12px; font-weight: 600; margin: 8px 0 0; }
+.double-check .finding-explanation { margin-top: 4px; }
+.check-evidence { display: flex; flex-direction: column; gap: 10px; list-style: none; margin: 12px 0; padding: 0; }
+.check-evidence li { display: flex; flex-direction: column; gap: 3px; }

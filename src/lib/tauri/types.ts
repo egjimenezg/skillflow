@@ -94,8 +94,12 @@ export type SkillInventory = {
   problems: string[];
 };
 
-/** Mirrors `findings::Finding` in `src-tauri/src/runs/findings.rs`. */
-export type FindingSeverity = "important" | "minor" | "nit";
+/**
+ * Mirrors `findings::Finding` in `src-tauri/src/runs/findings.rs`. Skillflow's
+ * own scale, so findings from different skills sort together; critical and
+ * important ones block merging.
+ */
+export type FindingSeverity = "critical" | "important" | "minor" | "nit";
 
 export type SuggestedChange = {
   description: string;
@@ -117,6 +121,8 @@ export type Finding = {
   nodeId: string;
   skillName: string;
   severity: FindingSeverity;
+  /** The skill's own word for how serious it is, as the skill wrote it, such as "Required" or "P1". */
+  label: string | null;
   category: string;
   title: string;
   explanation: string;
@@ -126,6 +132,38 @@ export type Finding = {
   suggestedChange: SuggestedChange | null;
   /** How the problem comes about, ending where it goes wrong; empty when the finding isn't about behaviour. */
   trace: TraceStep[];
+};
+
+export type VerdictDecision = "approve" | "comment" | "requestChanges";
+
+/** A review step's call on the pull request (`findings::Verdict`). Skillflow's alone: it is never posted to GitHub. */
+export type StepVerdict = {
+  decision: VerdictDecision;
+  reason: string;
+  /** Whether the skill gave it, rather than Skillflow working it out from the findings. */
+  fromSkill: boolean;
+};
+
+/** What a double-check concluded about one finding (`double_check::DoubleCheck`). */
+export type DoubleCheck = {
+  /** `confirmed`: the problem happens; `refuted`: the code prevents it; `unsure`: the code alone can't settle it. */
+  verdict: "confirmed" | "refuted" | "unsure";
+  reasoning: string;
+  /** The lines that decide it, each with what it shows. */
+  evidence: TraceStep[];
+  costUsd: number | null;
+};
+
+/** What `double_check_finding` checks (`double_check::DoubleCheckRequest`). */
+export type DoubleCheckRequest = {
+  /** Cancels it through `cancelWorkflowRun`. */
+  checkId: string;
+  repository: string;
+  pullNumber: number;
+  baseRef: string;
+  /** The commit the review saw. */
+  commit: string;
+  finding: Pick<Finding, "severity" | "title" | "explanation" | "file" | "line" | "trace">;
 };
 
 /** Mirrors `excerpts::Excerpt` in `src-tauri/src/runs/excerpts.rs`. */
@@ -191,7 +229,16 @@ export type RunEvent =
   | { type: "stepStarted"; nodeId: string }
   | { type: "stepSession"; nodeId: string; sessionId: string }
   | { type: "stepActivity"; nodeId: string; text: string }
-  | { type: "stepFinished"; nodeId: string; status: StepOutcome; summary: string; findings: Finding[]; costUsd: number | null }
+  | {
+    type: "stepFinished";
+    nodeId: string;
+    status: StepOutcome;
+    summary: string;
+    findings: Finding[];
+    /** A review step's call on the pull request; `null` for a transform step or one that didn't finish. */
+    verdict: StepVerdict | null;
+    costUsd: number | null;
+  }
   /** The step asked the user something; the run waits for `answerStep` or a cancel. `costUsd` is the step's cost so far. */
   | { type: "stepNeedsInput"; nodeId: string; questions: StepQuestion[]; message: string; costUsd: number | null }
   /** The user answered, and the step goes on in the same session. */
