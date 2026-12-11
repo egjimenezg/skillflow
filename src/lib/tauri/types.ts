@@ -319,6 +319,19 @@ export type CheckTrigger = "scheduled" | "catchUp" | "manual";
 
 export type WatchRunState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
+/** A pull request a check skipped because it already finished a workflow (`watches::AlreadyRan`). */
+export type AlreadyRan = {
+  number: number;
+  title: string;
+  url: string;
+  finishedAt: string;
+  startedBy: "you" | "watch";
+  /** The commit that run finished at; `null` in checks saved before Skillflow recorded it. */
+  ranAtSha: string | null;
+  /** The pull request's head commit at the check; `null` like `ranAtSha`. */
+  headSha: string | null;
+};
+
 /** Mirrors `watches::Check` in `src-tauri/src/watches.rs`. */
 export type WatchCheck = {
   id: string;
@@ -331,10 +344,12 @@ export type WatchCheck = {
   waitingOnReview: number | null;
   started: WatchStartedRun[];
   /** Already finished a workflow, so not picked again unless asked. */
-  alreadyRan: { number: number; title: string; url: string; finishedAt: string; startedBy: "you" | "watch" }[];
+  alreadyRan: AlreadyRan[];
   notStarted: { number: number; title: string; url: string; reason: string }[];
   needsAttention: NeedsAttention[];
   leftForNextCheck: number;
+  /** Whether the template this check ran has a review step. */
+  templateReviews: boolean;
 };
 
 /** Mirrors `watches::WatchView` in `src-tauri/src/watches.rs`. */

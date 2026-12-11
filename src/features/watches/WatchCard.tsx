@@ -1,13 +1,14 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useState, type Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 
 import { relativeDate } from "../../lib/date";
 import { commandErrorMessage } from "../../lib/tauri/github";
 import { checkWatchNow, deleteWatch, setPickAgain, setWatchEnabled } from "../../lib/tauri/watches";
 import { formatCost } from "../workflow-runs/StepDetails";
 import { scheduleSummary } from "./model/schedules";
-import { checkOutcome, triggerLabels } from "./model/watchSummaries";
-import type { Watch, WatchCheck } from "./types";
+import { checkOutcome, sinceLastRun, triggerLabels } from "./model/watchSummaries";
+import type { AlreadyRan, Watch, WatchCheck } from "./types";
+import { WatchFlow } from "./WatchFlow";
 import { WatchRunRow, type OpenWorkspace, type SlotsInUse, type WorkspaceTarget } from "./WatchRunRow";
 
 /** A local date and time, such as "Mon, Dec 7, 09:00". */
@@ -101,6 +102,11 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
         </p>
       )}
 
+      <details className="watch-flow-details">
+        <summary>How this watch treats a pull request{eligibleSummary(latest)}</summary>
+        <WatchFlow watch={watch} />
+      </details>
+
       {latest && <CheckDetails check={latest} onError={setError} onOpen={open} slots={slots} watch={watch} />}
       {earlier.length > 0 && (
         <details className="earlier-checks">
@@ -110,6 +116,16 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
       )}
     </article>
   );
+}
+
+/** " · 2 eligible for a second review", from the latest check. */
+function eligibleSummary(check: WatchCheck | undefined) {
+  if (!check) return "";
+  const eligible = check.alreadyRan.filter((pull) => {
+    const since = sinceLastRun(pull, check);
+    return since.kind === "newCommits" && since.canReviewAgain;
+  }).length;
+  return eligible ? ` · ${eligible} eligible for a second review` : "";
 }
 
 /** What one check found, started and left, with any error exactly as reported. */
@@ -168,13 +184,7 @@ function CheckDetails({ check, watch, slots, onOpen, onError }: {
       {check.alreadyRan.length > 0 && (
         <ul className="check-list skipped">
           {check.alreadyRan.map((pull) => (
-            <li key={pull.number}>
-              <span className="run-state skipped">Already ran</span>
-              <button className="link-button" onClick={() => void openUrl(pull.url)} type="button">#{pull.number}</button>
-              <span className="check-title">{pull.title}</span>
-              <small>{pull.startedBy === "watch" ? "by a watch" : "by you"} {relativeDate(pull.finishedAt)}</small>
-              {pickAgainButton(pull.number, "Pick again next check")}
-            </li>
+            <AlreadyRanRow check={check} key={pull.number} pickAgainButton={pickAgainButton} pull={pull} />
           ))}
         </ul>
       )}
@@ -191,5 +201,39 @@ function CheckDetails({ check, watch, slots, onOpen, onError }: {
         </ul>
       )}
     </section>
+  );
+}
+
+/**
+ * A pull request the check skipped because it already ran. When it got new
+ * commits since, it says so and links to the changes, and whether the
+ * template can review it again.
+ */
+function AlreadyRanRow({ pull, check, pickAgainButton }: {
+  pull: AlreadyRan;
+  check: WatchCheck;
+  pickAgainButton: (number: number, label: string) => ReactNode;
+}) {
+  const since = sinceLastRun(pull, check);
+  const changed = since.kind === "newCommits";
+  return (
+    <li>
+      <span className={`run-state ${changed && since.canReviewAgain ? "eligible" : "skipped"}`}>
+        {changed ? (since.canReviewAgain ? "Eligible for a second review" : "New commits") : "Already ran"}
+      </span>
+      <button className="link-button" onClick={() => void openUrl(pull.url)} type="button">#{pull.number}</button>
+      <span className="check-title">{pull.title}</span>
+      <small>Ran {pull.startedBy === "watch" ? "by a watch" : "by you"} {relativeDate(pull.finishedAt)}</small>
+      {pickAgainButton(pull.number, changed && since.canReviewAgain ? "Review again next check" : "Pick again next check")}
+      {changed && (
+        <p className="since-last-run">
+          New commits since that run ({since.ranAtSha.slice(0, 7)} → {since.headSha.slice(0, 7)}).{" "}
+          {since.canReviewAgain
+            ? "Its workflow has a review skill, so it can be reviewed again."
+            : "Its workflow has no review skill, so there's nothing to review again."}{" "}
+          <button className="link-button" onClick={() => void openUrl(since.changesUrl)} type="button">See the changes on GitHub</button>
+        </p>
+      )}
+    </li>
   );
 }

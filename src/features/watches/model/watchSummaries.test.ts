@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vitest";
 
-import type { Watch, WatchCheck } from "../types";
-import { checkOutcome, failuresToSee, slotUsage, watchedPullRequests } from "./watchSummaries";
+import type { AlreadyRan, Watch, WatchCheck } from "../types";
+import { checkOutcome, failuresToSee, sinceLastRun, slotUsage, watchedPullRequests } from "./watchSummaries";
 
 function check(overrides: Partial<WatchCheck> = {}): WatchCheck {
   return {
     id: "c1", trigger: "scheduled", startedAt: "2026-12-07T15:00:00Z", finishedAt: "2026-12-07T15:20:00Z",
-    error: null, waitingOnReview: 7, started: [], alreadyRan: [], notStarted: [], needsAttention: [], leftForNextCheck: 0, ...overrides,
+    error: null, waitingOnReview: 7, started: [], alreadyRan: [], notStarted: [], needsAttention: [], leftForNextCheck: 0, templateReviews: true, ...overrides,
   };
 }
 
 function started(number: number, startedAt: string | null, state: WatchCheck["started"][number]["state"] = "succeeded") {
   return { number, title: `PR ${number}`, url: "", runId: `r${number}`, state, startedAt, error: null, attempt: 1 };
+}
+
+function alreadyRan(number: number, ranAtSha: string | null, headSha: string | null): AlreadyRan {
+  return {
+    number, title: `PR ${number}`, url: `https://github.com/octo/app/pull/${number}`, finishedAt: "2026-12-01T00:00:00Z", startedBy: "watch",
+    ranAtSha, headSha,
+  };
 }
 
 function watch(id: string, checks: WatchCheck[]): Watch {
@@ -27,14 +34,14 @@ describe("checkOutcome", () => {
     expect([
       checkOutcome(check({
         started: [started(1, null), started(2, null)],
-        alreadyRan: [{ number: 3, title: "", url: "", finishedAt: "2026-12-01T00:00:00Z", startedBy: "you" }],
+        alreadyRan: [alreadyRan(3, "aaa", "aaa"), alreadyRan(5, "aaa", "bbb")],
         leftForNextCheck: 4,
       })),
       checkOutcome(check({ waitingOnReview: 0 })),
       checkOutcome(check({ waitingOnReview: null, error: "GitHub denied this request." })),
       checkOutcome(check({ waitingOnReview: null, finishedAt: null })),
     ]).toEqual([
-      "Found 7 waiting on your review · started 2 · skipped 1 already ran · 4 left for the next check",
+      "Found 7 waiting on your review · started 2 · skipped 2 already ran (1 with new commits) · 4 left for the next check",
       "Nothing waiting on your review",
       "Didn't reach GitHub",
       "Searching GitHub…",
@@ -72,5 +79,27 @@ describe("failuresToSee", () => {
     const older = check({ started: [started(3, "x", "failed")] });
 
     expect(failuresToSee([watch("a", [latest, older]), watch("b", [])])).toBe(2);
+  });
+});
+
+describe("sinceLastRun", () => {
+  it("tells whether a pull request got new commits since it ran, and whether the template can review it again", () => {
+    expect({
+      unchanged: sinceLastRun(alreadyRan(3, "aaa", "aaa"), check()),
+      reviewable: sinceLastRun(alreadyRan(5, "aaa", "bbb"), check()),
+      withoutReviewStep: sinceLastRun(alreadyRan(5, "aaa", "bbb"), check({ templateReviews: false })),
+      savedBeforeCommitsWereKept: sinceLastRun(alreadyRan(7, null, null), check()),
+    }).toEqual({
+      unchanged: { kind: "unchanged" },
+      reviewable: {
+        kind: "newCommits", ranAtSha: "aaa", headSha: "bbb", canReviewAgain: true,
+        changesUrl: "https://github.com/octo/app/pull/5/files/aaa..bbb",
+      },
+      withoutReviewStep: {
+        kind: "newCommits", ranAtSha: "aaa", headSha: "bbb", canReviewAgain: false,
+        changesUrl: "https://github.com/octo/app/pull/5/files/aaa..bbb",
+      },
+      savedBeforeCommitsWereKept: { kind: "unknown" },
+    });
   });
 });

@@ -1,10 +1,33 @@
-import type { CheckTrigger, Watch, WatchCheck, WatchedRun } from "../types";
+import type { AlreadyRan, CheckTrigger, Watch, WatchCheck, WatchedRun } from "../types";
 
 export const triggerLabels: Record<CheckTrigger, string> = {
   scheduled: "Scheduled",
   catchUp: "Missed while closed",
   manual: "Checked by hand",
 };
+
+/**
+ * How a pull request that already ran had changed by the time of the check.
+ * With new commits, it can be reviewed again if the check's template has a
+ * review step; `changesUrl` opens GitHub's diff between the two commits.
+ * `unknown` for checks saved before Skillflow recorded the commits.
+ */
+export type SinceLastRun =
+  | { kind: "unknown" }
+  | { kind: "unchanged" }
+  | { kind: "newCommits"; ranAtSha: string; headSha: string; canReviewAgain: boolean; changesUrl: string };
+
+export function sinceLastRun(pull: AlreadyRan, check: WatchCheck): SinceLastRun {
+  if (!pull.ranAtSha || !pull.headSha) return { kind: "unknown" };
+  if (pull.ranAtSha === pull.headSha) return { kind: "unchanged" };
+  return {
+    kind: "newCommits",
+    ranAtSha: pull.ranAtSha,
+    headSha: pull.headSha,
+    canReviewAgain: check.templateReviews,
+    changesUrl: `${pull.url}/files/${pull.ranAtSha}..${pull.headSha}`,
+  };
+}
 
 /**
  * One line on what a check found and did: searching GitHub while it does,
@@ -15,13 +38,19 @@ export function checkOutcome(check: WatchCheck) {
   if (check.waitingOnReview === 0) return "Nothing waiting on your review";
   const parts = [`Found ${check.waitingOnReview} waiting on your review`, `started ${check.started.length}`];
   const skipped = [
-    check.alreadyRan.length && `${check.alreadyRan.length} already ran`,
+    check.alreadyRan.length && alreadyRanSummary(check),
     check.notStarted.length && `${check.notStarted.length} busy`,
     check.needsAttention.length && `${check.needsAttention.length} failed twice`,
   ].filter(Boolean);
   if (skipped.length) parts.push(`skipped ${skipped.join(", ")}`);
   if (check.leftForNextCheck) parts.push(`${check.leftForNextCheck} left for the next check`);
   return parts.join(" · ");
+}
+
+/** "3 already ran (1 with new commits)". */
+function alreadyRanSummary(check: WatchCheck) {
+  const changed = check.alreadyRan.filter((pull) => sinceLastRun(pull, check).kind === "newCommits").length;
+  return `${check.alreadyRan.length} already ran${changed ? ` (${changed} with new commits)` : ""}`;
 }
 
 /** How many watch runs are running and how many wait for a slot, across every watch. */

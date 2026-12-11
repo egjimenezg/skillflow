@@ -85,6 +85,11 @@ pub struct Check {
     #[serde(default)]
     pub needs_attention: Vec<NeedsAttention>,
     pub left_for_next_check: usize,
+    /// Whether the template this check ran has a review step, so a pull
+    /// request that already ran and got new commits since can be reviewed
+    /// again. Since version 3.
+    #[serde(default)]
+    pub template_reviews: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -138,6 +143,13 @@ pub struct AlreadyRan {
     pub url: String,
     pub finished_at: DateTime<Utc>,
     pub started_by: StartedBy,
+    /// The commit that run finished at. Since version 3.
+    #[serde(default)]
+    pub ran_at_sha: Option<String>,
+    /// The pull request's head commit at this check: when it isn't
+    /// `ran_at_sha`, the pull request changed since. Since version 3.
+    #[serde(default)]
+    pub head_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,7 +174,9 @@ pub struct Watches {
 }
 
 /// Version 2 added schedule kinds (`Schedule`); version 1 files are read as
-/// daily schedules, or "Check now" only when they had no days.
+/// daily schedules, or "Check now" only when they had no days. Version 3
+/// added the commits of pull requests that already ran, and whether a check's
+/// template reviews.
 fn default_parallel_runs() -> usize {
     DEFAULT_PARALLEL_RUNS
 }
@@ -174,7 +188,7 @@ impl Default for Watches {
 }
 
 impl Versioned for Watches {
-    const CURRENT: u32 = 2;
+    const CURRENT: u32 = 3;
     fn version(&self) -> u32 {
         self.version
     }

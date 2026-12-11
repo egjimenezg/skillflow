@@ -18,7 +18,7 @@ use super::{
 };
 use crate::accounts::Accounts;
 use crate::runs::history::{self, RunHistoryFile, StartedBy};
-use crate::runs::{self, ActiveRuns, RunEvent, RunRequest, RunStepRequest, StepOutcome};
+use crate::runs::{self, ActiveRuns, RunEvent, RunRequest, RunStepRequest, SkillKind, StepOutcome};
 use crate::templates::{self, TemplatesFile, Workflow};
 
 /// Sent when a watch starts a run, so the webview can show it like its own.
@@ -161,6 +161,7 @@ fn new_check(id: &str, trigger: Trigger) -> Check {
         not_started: Vec::new(),
         needs_attention: Vec::new(),
         left_for_next_check: 0,
+        template_reviews: false,
     }
 }
 
@@ -176,7 +177,8 @@ async fn perform(app: &AppHandle, watch: &Watch, check_id: &str) {
 
     let planned: Vec<(Candidate, u32, String)> =
         selection.start.iter().map(|(candidate, attempt)| (candidate.clone(), *attempt, crate::new_id())).collect();
-    record_selection(app, watch, check_id, total, &selection, &planned);
+    let template_reviews = steps.iter().any(|step| step.kind == SkillKind::Review);
+    record_selection(app, watch, check_id, total, template_reviews, &selection, &planned);
 
     let mut handles = Vec::new();
     for (candidate, _, run_id) in planned {
@@ -233,7 +235,15 @@ async fn choose(app: &AppHandle, watch: &Watch) -> Result<(usize, Selection), St
     Ok((total, selection))
 }
 
-fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize, selection: &Selection, planned: &[(Candidate, u32, String)]) {
+fn record_selection(
+    app: &AppHandle,
+    watch: &Watch,
+    check_id: &str,
+    total: usize,
+    template_reviews: bool,
+    selection: &Selection,
+    planned: &[(Candidate, u32, String)],
+) {
     let started_numbers: Vec<u64> = planned.iter().map(|(candidate, _, _)| candidate.number).collect();
     saved(app.state::<WatchesFile>().update(|stored| {
         let Some(stored_watch) = stored.watches.iter_mut().find(|stored_watch| stored_watch.id == watch.id) else {
@@ -244,6 +254,7 @@ fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize
             return Ok(());
         };
         check.waiting_on_review = Some(total);
+        check.template_reviews = template_reviews;
         check.started = planned
             .iter()
             .map(|(candidate, attempt, run_id)| StartedRun {
@@ -266,6 +277,8 @@ fn record_selection(app: &AppHandle, watch: &Watch, check_id: &str, total: usize
                 url: candidate.url.clone(),
                 finished_at: run.finished_at,
                 started_by: run.started_by,
+                ran_at_sha: Some(run.head_sha.clone()),
+                head_sha: Some(candidate.head_sha.clone()),
             })
             .collect();
         check.not_started = selection

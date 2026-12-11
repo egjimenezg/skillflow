@@ -46,6 +46,7 @@ fn a_check_left_running_when_skillflow_closed_is_closed_at_the_next_launch() {
                 not_started: vec![],
                 needs_attention: vec![],
                 left_for_next_check: 0,
+                template_reviews: true,
             }],
         });
         Ok(())
@@ -81,7 +82,8 @@ fn reads_a_watches_file_from_before_schedule_kinds_and_saves_it_in_the_current_f
             "id": "w", "accountId": 1, "accountLogin": "you", "repository": "octo/app", "enabled": true,
             "schedule": { "time": "09:00", "days": ["mon"] }, "templateId": "t", "batchSize": 3,
             "checks": [{ "id": "c", "trigger": "manual", "startedAt": "2026-12-04T15:00:00Z", "finishedAt": "2026-12-04T15:10:00Z",
-                         "error": null, "waitingOnReview": 1, "alreadyRan": [], "notStarted": [], "leftForNextCheck": 0,
+                         "error": null, "waitingOnReview": 2, "notStarted": [], "leftForNextCheck": 0,
+                         "alreadyRan": [{ "number": 5, "title": "t", "url": "", "finishedAt": "2026-12-03T15:00:00Z", "startedBy": "you" }],
                          "started": [{ "number": 7, "title": "t", "url": "", "runId": "r", "state": "succeeded", "startedAt": null, "error": null }] }]
         }] }"#,
     )
@@ -92,12 +94,20 @@ fn reads_a_watches_file_from_before_schedule_kinds_and_saves_it_in_the_current_f
     file.update(|_| Ok(())).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
 
+    let already_ran = &watch.checks[0].already_ran[0];
     assert_eq!(
-        (watch.schedule, watch.checks[0].started[0].attempt, saved["version"].clone(), saved["watches"][0]["schedule"]["kind"].clone()),
+        (
+            watch.schedule,
+            watch.checks[0].started[0].attempt,
+            (already_ran.ran_at_sha.clone(), already_ran.head_sha.clone(), watch.checks[0].template_reviews),
+            saved["version"].clone(),
+            saved["watches"][0]["schedule"]["kind"].clone(),
+        ),
         (
             Schedule::Daily { time: "09:00".into(), days: vec![super::schedule::Day::Mon] },
             1,
-            serde_json::json!(2),
+            (None, None, false),
+            serde_json::json!(3),
             serde_json::json!("daily"),
         )
     );
