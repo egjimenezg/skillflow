@@ -131,6 +131,7 @@ pub async fn apply(
         repository: &request.repository,
         pull_number: request.pull_number,
         base_ref: &request.base_ref,
+        review_since: None,
     };
     let arguments = claude::application_arguments(&prompt(&request.findings), &context, results_schema());
     let outcome = match claude::run_turn(&tools, &worktree, arguments, &mut cancel, &report).await {

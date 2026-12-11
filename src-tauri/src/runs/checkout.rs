@@ -133,6 +133,12 @@ pub async fn head_sha(tools: &Tools, worktree: &Path) -> Result<String, String> 
     Git { tools }.run(Some(worktree), &["rev-parse", "HEAD"]).await
 }
 
+/// Whether the worktree's repository has `sha` as a commit, such as the one a
+/// previous review ran at, which a force-push may have dropped.
+pub async fn has_commit(tools: &Tools, worktree: &Path, sha: &str) -> bool {
+    Git { tools }.run(Some(worktree), &["cat-file", "-e", &format!("{sha}^{{commit}}")]).await.is_ok()
+}
+
 /// Everything changed in the worktree since the pull request's head commit,
 /// as a unified diff: transform steps' edits and applied findings alike.
 /// New files are marked intent-to-add first, so they appear in the diff too.

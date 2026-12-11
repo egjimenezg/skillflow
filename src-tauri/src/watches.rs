@@ -25,6 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::accounts::SavedAccountsFile;
 use crate::runs::history::StartedBy;
+use crate::runs::SkillKind;
 use crate::store::{JsonFile, Versioned};
 use crate::templates::{TemplateView, TemplatesFile};
 use crate::valid_repository;
@@ -54,15 +55,42 @@ pub struct Watch {
     /// The most runs one check starts.
     pub batch_size: u32,
     /// Pull requests the user asked to pick again at the next check, even
-    /// though they already finished a workflow.
-    #[serde(default)]
-    pub pick_again: Vec<u64>,
+    /// though they already finished a workflow, each with how to review it.
+    #[serde(default, deserialize_with = "read_pick_again")]
+    pub pick_again: Vec<PickAgain>,
     /// The latest scheduled time a check was made for (see `schedule`).
     #[serde(default)]
     pub last_handled_slot: Option<DateTime<Utc>>,
     /// Newest first.
     #[serde(default)]
     pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickAgain {
+    pub number: u64,
+    /// Review only the changes since this commit, the one the previous run
+    /// finished at. `None` runs the whole workflow again, as a fresh review.
+    #[serde(default)]
+    pub review_since: Option<String>,
+}
+
+/// Before version 3, a pick was only the pull request's number.
+fn read_pick_again<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<PickAgain>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Number(u64),
+        Pick(PickAgain),
+    }
+    Ok(Vec::<Saved>::deserialize(deserializer)?
+        .into_iter()
+        .map(|saved| match saved {
+            Saved::Number(number) => PickAgain { number, review_since: None },
+            Saved::Pick(pick) => pick,
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -116,6 +144,10 @@ pub struct StartedRun {
     /// 1 for a first run at this commit, 2 for the retry after a failure.
     #[serde(default = "first_attempt")]
     pub attempt: u32,
+    /// Set when the user asked to review only the changes since this
+    /// commit. Since version 3.
+    #[serde(default)]
+    pub review_since: Option<String>,
 }
 
 fn first_attempt() -> u32 {
@@ -175,8 +207,9 @@ pub struct Watches {
 
 /// Version 2 added schedule kinds (`Schedule`); version 1 files are read as
 /// daily schedules, or "Check now" only when they had no days. Version 3
-/// added the commits of pull requests that already ran, and whether a check's
-/// template reviews.
+/// added the commits of pull requests that already ran, whether a check's
+/// template reviews, and second reviews of only the new commits (picks were
+/// only numbers before).
 fn default_parallel_runs() -> usize {
     DEFAULT_PARALLEL_RUNS
 }
@@ -412,14 +445,40 @@ pub fn check_watch_now(app: AppHandle, watch_id: String) -> Result<(), String> {
 }
 
 /// Picks a pull request that already finished a workflow again at the next
-/// check (`pick: true`), or stops that.
+/// check (`pick: true`), or stops that. With `review_since`, its review steps
+/// look only at the changes since that commit; that needs a template with a
+/// review step.
 #[tauri::command]
-pub fn set_pick_again(app: AppHandle, watch_id: String, number: u64, pick: bool, watches: State<'_, WatchesFile>) -> Result<(), String> {
+pub fn set_pick_again(
+    app: AppHandle,
+    watch_id: String,
+    number: u64,
+    pick: bool,
+    review_since: Option<String>,
+    watches: State<'_, WatchesFile>,
+    templates: State<'_, TemplatesFile>,
+) -> Result<(), String> {
+    let review_since = review_since.filter(|_| pick);
+    if let Some(since) = review_since.as_deref() {
+        if !crate::runs::valid_commit(since) {
+            return Err("The commit to review the changes since is invalid.".into());
+        }
+        let template_id = watches.read()?.watches.into_iter().find(|watch| watch.id == watch_id).map(|watch| watch.template_id);
+        let reviews = templates
+            .read()?
+            .templates
+            .iter()
+            .find(|template| Some(&template.id) == template_id.as_ref())
+            .is_some_and(|template| template.workflow.nodes.values().any(|node| node.kind == SkillKind::Review));
+        if !reviews {
+            return Err("This watch's workflow has no review skill, so there's nothing to review again.".into());
+        }
+    }
     watches.update(|stored| {
         let watch = find(&mut stored.watches, &watch_id)?;
-        watch.pick_again.retain(|picked| *picked != number);
+        watch.pick_again.retain(|picked| picked.number != number);
         if pick {
-            watch.pick_again.push(number);
+            watch.pick_again.push(PickAgain { number, review_since });
         }
         Ok(())
     })?;

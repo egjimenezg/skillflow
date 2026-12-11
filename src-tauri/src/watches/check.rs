@@ -175,13 +175,25 @@ async fn perform(app: &AppHandle, watch: &Watch, check_id: &str) {
         Err(error) => return update_check(app, &watch.id, check_id, |check| check.error = Some(error)),
     };
 
-    let planned: Vec<(Candidate, u32, String)> =
-        selection.start.iter().map(|(candidate, attempt)| (candidate.clone(), *attempt, crate::new_id())).collect();
+    let planned: Vec<PlannedRun> = selection
+        .start
+        .iter()
+        .map(|(candidate, attempt)| PlannedRun {
+            candidate: candidate.clone(),
+            attempt: *attempt,
+            run_id: crate::new_id(),
+            review_since: watch
+                .pick_again
+                .iter()
+                .find(|pick| pick.number == candidate.number)
+                .and_then(|pick| pick.review_since.clone()),
+        })
+        .collect();
     let template_reviews = steps.iter().any(|step| step.kind == SkillKind::Review);
     record_selection(app, watch, check_id, total, template_reviews, &selection, &planned);
 
     let mut handles = Vec::new();
-    for (candidate, _, run_id) in planned {
+    for planned_run in planned {
         let context = BatchRun {
             app: app.clone(),
             watch: watch.clone(),
@@ -190,12 +202,22 @@ async fn perform(app: &AppHandle, watch: &Watch, check_id: &str) {
             workflow: workflow.clone(),
             steps: steps.clone(),
         };
-        handles.push(tauri::async_runtime::spawn(async move { context.run(candidate, run_id).await }));
+        handles.push(tauri::async_runtime::spawn(async move { context.run(planned_run).await }));
     }
     // A failed run ends on its own; the others carry on.
     for handle in handles {
         let _ = handle.await;
     }
+}
+
+/// A run a check is about to start.
+struct PlannedRun {
+    candidate: Candidate,
+    /// 1 for a first run at this commit, 2 for the retry after a failure.
+    attempt: u32,
+    run_id: String,
+    /// Review only the changes since this commit, as the user asked.
+    review_since: Option<String>,
 }
 
 /// The template's name, graph and steps in run order.
@@ -224,10 +246,11 @@ async fn choose(app: &AppHandle, watch: &Watch) -> Result<(usize, Selection), St
     let history = app.state::<RunHistoryFile>().read()?;
     let active_runs = app.state::<ActiveRuns>();
     let key = |candidate: &Candidate| format!("{}#{}", watch.repository, candidate.number);
+    let pick_again: Vec<u64> = watch.pick_again.iter().map(|pick| pick.number).collect();
     let selection = selection::select(
         candidates,
         watch.batch_size as usize,
-        &watch.pick_again,
+        &pick_again,
         |candidate| history.pull_requests.get(&key(candidate)).cloned(),
         |candidate| history.watch_failures.get(&key(candidate)).cloned(),
         |candidate| active_runs.is_busy(&key(candidate)),
@@ -242,14 +265,14 @@ fn record_selection(
     total: usize,
     template_reviews: bool,
     selection: &Selection,
-    planned: &[(Candidate, u32, String)],
+    planned: &[PlannedRun],
 ) {
-    let started_numbers: Vec<u64> = planned.iter().map(|(candidate, _, _)| candidate.number).collect();
+    let started_numbers: Vec<u64> = planned.iter().map(|run| run.candidate.number).collect();
     saved(app.state::<WatchesFile>().update(|stored| {
         let Some(stored_watch) = stored.watches.iter_mut().find(|stored_watch| stored_watch.id == watch.id) else {
             return Ok(());
         };
-        stored_watch.pick_again.retain(|number| !started_numbers.contains(number));
+        stored_watch.pick_again.retain(|pick| !started_numbers.contains(&pick.number));
         let Some(check) = stored_watch.checks.iter_mut().find(|check| check.id == check_id) else {
             return Ok(());
         };
@@ -257,15 +280,16 @@ fn record_selection(
         check.template_reviews = template_reviews;
         check.started = planned
             .iter()
-            .map(|(candidate, attempt, run_id)| StartedRun {
-                number: candidate.number,
-                title: candidate.title.clone(),
-                url: candidate.url.clone(),
-                run_id: run_id.clone(),
+            .map(|run| StartedRun {
+                number: run.candidate.number,
+                title: run.candidate.title.clone(),
+                url: run.candidate.url.clone(),
+                run_id: run.run_id.clone(),
                 state: RunState::Queued,
                 started_at: None,
                 error: None,
-                attempt: *attempt,
+                attempt: run.attempt,
+                review_since: run.review_since.clone(),
             })
             .collect();
         check.already_ran = selection
@@ -329,7 +353,8 @@ impl BatchRun {
         }
     }
 
-    async fn run(self, candidate: Candidate, run_id: String) {
+    async fn run(self, planned: PlannedRun) {
+        let PlannedRun { candidate, run_id, review_since, .. } = planned;
         let app = &self.app;
         let runtime = app.state::<WatchRuntime>();
         let limit = || app.state::<WatchesFile>().read().map(|stored| stored.max_parallel_runs).unwrap_or(1);
@@ -342,6 +367,7 @@ impl BatchRun {
             pull_number: candidate.number,
             base_ref: candidate.base_ref.clone(),
             steps: self.steps.clone(),
+            review_since,
         };
         let pull_request = request.pull_request();
         let registered = runs::validate(&request)

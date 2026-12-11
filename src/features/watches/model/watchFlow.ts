@@ -77,7 +77,7 @@ export function watchFlow(watch: Watch): { stages: WatchStage[]; edges: WatchFlo
       id: "pickedAgain",
       title: "Picked again",
       detail: "Runs at the next check",
-      pullRequests: watch.pickAgain,
+      pullRequests: watch.pickAgain.map((pick) => pick.number),
       tone: "running",
     },
   ];

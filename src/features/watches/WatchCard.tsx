@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useState, type ReactNode, type Ref } from "react";
+import { useState, type Ref } from "react";
 
 import { relativeDate } from "../../lib/date";
 import { commandErrorMessage } from "../../lib/tauri/github";
@@ -7,7 +7,7 @@ import { checkWatchNow, deleteWatch, setPickAgain, setWatchEnabled } from "../..
 import { formatCost } from "../workflow-runs/StepDetails";
 import { scheduleSummary } from "./model/schedules";
 import { checkOutcome, sinceLastRun, triggerLabels } from "./model/watchSummaries";
-import type { AlreadyRan, Watch, WatchCheck } from "./types";
+import type { AlreadyRan, PickAgain, Watch, WatchCheck } from "./types";
 import { WatchFlow } from "./WatchFlow";
 import { WatchRunRow, type OpenWorkspace, type SlotsInUse, type WorkspaceTarget } from "./WatchRunRow";
 
@@ -98,7 +98,7 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
 
       {watch.pickAgain.length > 0 && (
         <p className="application-note">
-          Picked again at the next check: {watch.pickAgain.map((number) => `#${number}`).join(", ")}.
+          Picked again at the next check: {watch.pickAgain.map((pick) => `#${pick.number}${pick.reviewSince ? " (new commits only)" : ""}`).join(", ")}.
         </p>
       )}
 
@@ -136,16 +136,16 @@ function CheckDetails({ check, watch, slots, onOpen, onError }: {
   onOpen: (target: WorkspaceTarget, tab: "workflow" | "findings") => void;
   onError: (message: string) => void;
 }) {
-  async function pickAgain(number: number, pick: boolean) {
+  async function pickAgain(number: number, pick: boolean, reviewSince: string | null = null) {
     try {
-      await setPickAgain(watch.id, number, pick);
+      await setPickAgain(watch.id, number, pick, reviewSince);
     } catch (reason) {
       onError(commandErrorMessage(reason, "That pull request couldn't be picked again."));
     }
   }
 
   const pickAgainButton = (number: number, label: string) => {
-    const picked = watch.pickAgain.includes(number);
+    const picked = watch.pickAgain.some((pick) => pick.number === number);
     return (
       <button className="link-button" onClick={() => void pickAgain(number, !picked)} type="button">
         {picked ? "Don't pick again" : label}
@@ -184,7 +184,14 @@ function CheckDetails({ check, watch, slots, onOpen, onError }: {
       {check.alreadyRan.length > 0 && (
         <ul className="check-list skipped">
           {check.alreadyRan.map((pull) => (
-            <AlreadyRanRow check={check} key={pull.number} pickAgainButton={pickAgainButton} pull={pull} />
+            <AlreadyRanRow
+              check={check}
+              key={pull.number}
+              onPick={(reviewSince) => void pickAgain(pull.number, true, reviewSince)}
+              onUnpick={() => void pickAgain(pull.number, false)}
+              picked={watch.pickAgain.find((pick) => pick.number === pull.number)}
+              pull={pull}
+            />
           ))}
         </ul>
       )}
@@ -206,29 +213,71 @@ function CheckDetails({ check, watch, slots, onOpen, onError }: {
 
 /**
  * A pull request the check skipped because it already ran. When it got new
- * commits since, it says so and links to the changes, and whether the
- * template can review it again.
+ * commits since, it says so and links to the changes. If the template has a
+ * review step, "Review again" offers a review of only the new commits or a
+ * fresh review, for the next check; otherwise it can only run again.
  */
-function AlreadyRanRow({ pull, check, pickAgainButton }: {
+function AlreadyRanRow({ pull, check, picked, onPick, onUnpick }: {
   pull: AlreadyRan;
   check: WatchCheck;
-  pickAgainButton: (number: number, label: string) => ReactNode;
+  /** Set when the next check already picks it again. */
+  picked: PickAgain | undefined;
+  /** `reviewSince` scopes the review steps to the changes since that commit; `null` is a fresh run. */
+  onPick: (reviewSince: string | null) => void;
+  onUnpick: () => void;
 }) {
+  const [choosing, setChoosing] = useState(false);
   const since = sinceLastRun(pull, check);
   const changed = since.kind === "newCommits";
+  const reviews = check.templateReviews;
+
+  function pick(reviewSince: string | null) {
+    setChoosing(false);
+    onPick(reviewSince);
+  }
+
   return (
     <li>
-      <span className={`run-state ${changed && since.canReviewAgain ? "eligible" : "skipped"}`}>
-        {changed ? (since.canReviewAgain ? "Eligible for a second review" : "New commits") : "Already ran"}
+      <span className={`run-state ${changed && reviews ? "eligible" : "skipped"}`}>
+        {changed ? (reviews ? "Eligible for a second review" : "New commits") : "Already ran"}
       </span>
       <button className="link-button" onClick={() => void openUrl(pull.url)} type="button">#{pull.number}</button>
       <span className="check-title">{pull.title}</span>
       <small>Ran {pull.startedBy === "watch" ? "by a watch" : "by you"} {relativeDate(pull.finishedAt)}</small>
-      {pickAgainButton(pull.number, changed && since.canReviewAgain ? "Review again next check" : "Pick again next check")}
+      {picked ? (
+        <>
+          <span className="pick-again-note">
+            Next check: {picked.reviewSince ? "reviews the new commits only" : reviews ? "a fresh review" : "runs it again"}
+          </span>
+          <button className="link-button" onClick={onUnpick} type="button">Cancel</button>
+        </>
+      ) : reviews ? (
+        choosing ? (
+          <span className="review-again-choices">
+            <button
+              className="select-all-button small"
+              disabled={!changed}
+              onClick={() => changed && pick(since.ranAtSha)}
+              title={changed ? "Its review skills look only at what changed since that run." : "Nothing changed since that run."}
+              type="button"
+            >
+              Review the new commits
+            </button>
+            <button className="select-all-button small" onClick={() => pick(null)} title="Runs the whole workflow on the whole pull request again." type="button">
+              Fresh review
+            </button>
+            <button className="link-button" onClick={() => setChoosing(false)} type="button">Cancel</button>
+          </span>
+        ) : (
+          <button className="link-button" onClick={() => setChoosing(true)} type="button">Review again…</button>
+        )
+      ) : (
+        <button className="link-button" onClick={() => onPick(null)} type="button">Run again next check</button>
+      )}
       {changed && (
         <p className="since-last-run">
           New commits since that run ({since.ranAtSha.slice(0, 7)} → {since.headSha.slice(0, 7)}).{" "}
-          {since.canReviewAgain
+          {reviews
             ? "Its workflow has a review skill, so it can be reviewed again."
             : "Its workflow has no review skill, so there's nothing to review again."}{" "}
           <button className="link-button" onClick={() => void openUrl(since.changesUrl)} type="button">See the changes on GitHub</button>

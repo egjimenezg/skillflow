@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { AlreadyRan, Watch, WatchCheck } from "../types";
+import type { AlreadyRan, PickAgain, Watch, WatchCheck } from "../types";
 import { watchFlow, type WatchStageId } from "./watchFlow";
 
 function alreadyRan(number: number, ranAtSha: string, headSha: string): AlreadyRan {
   return { number, title: "", url: "", finishedAt: "2026-12-01T00:00:00Z", startedBy: "watch", ranAtSha, headSha };
 }
 
-function watchWith(check: Partial<WatchCheck> | null, pickAgain: number[] = []): Watch {
+function watchWith(check: Partial<WatchCheck> | null, pickAgain: PickAgain[] = []): Watch {
   const checks: WatchCheck[] = check ? [{
     id: "c1", trigger: "scheduled", startedAt: "2026-12-07T15:00:00Z", finishedAt: "2026-12-07T15:20:00Z", error: null,
     waitingOnReview: 4, started: [], alreadyRan: [], notStarted: [], needsAttention: [], leftForNextCheck: 0, templateReviews: true,
@@ -27,9 +27,9 @@ function pullsByStage(watch: Watch) {
 describe("watchFlow", () => {
   it("places each pull request of the latest check on its step", () => {
     const watch = watchWith({
-      started: [{ number: 1, title: "", url: "", runId: "r1", state: "running", startedAt: null, error: null, attempt: 1 }],
+      started: [{ number: 1, title: "", url: "", runId: "r1", state: "running", startedAt: null, error: null, attempt: 1, reviewSince: null }],
       alreadyRan: [alreadyRan(2, "aaa", "aaa"), alreadyRan(3, "aaa", "bbb")],
-    }, [4]);
+    }, [{ number: 4, reviewSince: "aaa" }]);
 
     expect(pullsByStage(watch)).toEqual({
       waiting: [1, 2, 3], run: [1], alreadyRan: [2], needsAttention: [], newCommits: [3], secondReview: [3], pickedAgain: [4],

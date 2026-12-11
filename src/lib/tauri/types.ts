@@ -301,6 +301,8 @@ export type WatchStartedRun = {
   error: string | null;
   /** 1 for a first run at the pull request's commit, 2 for the retry after a failure. */
   attempt: number;
+  /** Set when the user asked to review only the changes since this commit. */
+  reviewSince: string | null;
 };
 
 /** A pull request whose watch runs failed twice at its current commit, so it waits for the user. */
@@ -318,6 +320,13 @@ export type NeedsAttention = {
 export type CheckTrigger = "scheduled" | "catchUp" | "manual";
 
 export type WatchRunState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+/** A pull request the next check runs again although it already finished a workflow (`watches::PickAgain`). */
+export type PickAgain = {
+  number: number;
+  /** Review only the changes since this commit; `null` runs the whole workflow again, as a fresh review. */
+  reviewSince: string | null;
+};
 
 /** A pull request a check skipped because it already finished a workflow (`watches::AlreadyRan`). */
 export type AlreadyRan = {
@@ -363,7 +372,7 @@ export type Watch = {
   templateId: string;
   batchSize: number;
   /** Pull requests to pick at the next check even though they already ran. */
-  pickAgain: number[];
+  pickAgain: PickAgain[];
   lastHandledSlot: string | null;
   /** Newest first. */
   checks: WatchCheck[];

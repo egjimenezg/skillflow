@@ -70,6 +70,12 @@ pub struct RunRequest {
     pub base_ref: String,
     /// In execution order.
     pub steps: Vec<RunStepRequest>,
+    /// For a second review: review steps look only at the changes since
+    /// this commit, the one the previous review ran at. Transform steps run
+    /// as usual. A review watch sets it when the user asks to review only a
+    /// pull request's new commits.
+    #[serde(default)]
+    pub review_since: Option<String>,
 }
 
 impl RunRequest {
@@ -411,6 +417,15 @@ async fn run_workflow(
         head_sha: checkout.head_sha.clone(),
     });
 
+    if let Some(since) = &request.review_since {
+        if !checkout::has_commit(tools, &checkout.path, since).await {
+            return Err(format!(
+                "The commit the previous review ran at ({}) is no longer in the pull request's history, probably because its branch was force-pushed. Start a fresh review instead.",
+                &since[..7]
+            ));
+        }
+    }
+
     status("Looking up skills…");
     let commands = claude::available_commands(tools, &checkout.path).await?;
     let context = StepContext {
@@ -418,6 +433,7 @@ async fn run_workflow(
         repository: &request.repository,
         pull_number: request.pull_number,
         base_ref: &request.base_ref,
+        review_since: request.review_since.as_deref(),
     };
 
     for step in &request.steps {
@@ -476,6 +492,9 @@ pub fn validate(request: &RunRequest) -> Result<(), String> {
     if !valid_identifier(&request.run_id) {
         return Err("The run id is invalid.".into());
     }
+    if request.review_since.as_deref().is_some_and(|sha| !valid_commit(sha)) {
+        return Err("The commit to review the changes since is invalid.".into());
+    }
     if request.steps.is_empty() {
         return Err("Assign at least one skill before running the workflow.".into());
     }
@@ -490,7 +509,7 @@ pub fn validate(request: &RunRequest) -> Result<(), String> {
     Ok(())
 }
 
-fn valid_commit(sha: &str) -> bool {
+pub(crate) fn valid_commit(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.chars().all(|c| c.is_ascii_hexdigit())
 }
 

@@ -581,3 +581,5 @@ input::placeholder { color: #a9abb0; }
 .watch-flow-edge .react-flow__edge-path { stroke: #c9cac4; }
 .watch-flow-edge.active .react-flow__edge-path { stroke: #8aa13a; }
 .watch-flow .react-flow__edge-text { fill: #6b6e73; font-size: 9px; }
+.review-again-choices { align-items: center; display: inline-flex; gap: 6px; }
+.pick-again-note { color: #55621c; font-size: 10px; font-weight: 600; }

@@ -9,7 +9,7 @@ import { watchRunProgress } from "./watchRunProgress";
 const key = "octo/app#7" as PullRequestKey;
 
 function started(overrides: Partial<WatchStartedRun> = {}): WatchStartedRun {
-  return { number: 7, title: "Fix totals", url: "", runId: "r1", state: "running", startedAt: "2026-12-07T15:00:00Z", error: null, attempt: 1, ...overrides };
+  return { number: 7, title: "Fix totals", url: "", runId: "r1", state: "running", startedAt: "2026-12-07T15:00:00Z", error: null, attempt: 1, reviewSince: null, ...overrides };
 }
 
 function liveRun(id: string, change: (run: WorkflowRun) => WorkflowRun = (run) => run): WorkflowRun {

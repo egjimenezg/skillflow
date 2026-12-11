@@ -31,9 +31,14 @@ export async function checkWatchNow(watchId: string): Promise<void> {
   return invoke("check_watch_now", { watchId });
 }
 
-/** Has the next check pick a pull request that already finished a workflow (`pick: true`), or not. */
-export async function setPickAgain(watchId: string, number: number, pick: boolean): Promise<void> {
-  return invoke("set_pick_again", { watchId, number, pick });
+/**
+ * Has the next check pick a pull request that already finished a workflow
+ * (`pick: true`), or not. With `reviewSince`, its review steps look only at
+ * the changes since that commit.
+ * @throws With `reviewSince`, when the watch's workflow has no review skill.
+ */
+export async function setPickAgain(watchId: string, number: number, pick: boolean, reviewSince: string | null = null): Promise<void> {
+  return invoke("set_pick_again", { watchId, number, pick, reviewSince });
 }
 
 /** How many runs all watches together keep going at once. */

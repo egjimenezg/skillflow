@@ -9,7 +9,7 @@ use crate::runs::{RunStepRequest, SkillKind, StepOutcome};
 const WORKTREE: &str = "/data/worktrees/octo/app/7";
 
 fn context() -> StepContext<'static> {
-    StepContext { run_id: "run-1", repository: "octo/app", pull_number: 7, base_ref: "main" }
+    StepContext { run_id: "run-1", repository: "octo/app", pull_number: 7, base_ref: "main", review_since: None }
 }
 
 fn step(kind: SkillKind) -> RunStepRequest {
@@ -252,7 +252,7 @@ fn runs_real_steps_against_a_scratch_repository() {
     .unwrap();
     git(&["commit", "--quiet", "-am", "add average"]);
 
-    let context = StepContext { run_id: "e2e", repository: "octo/app", pull_number: 1, base_ref: "main" };
+    let context = StepContext { run_id: "e2e", repository: "octo/app", pull_number: 1, base_ref: "main", review_since: None };
     let report = |progress: super::StepProgress| match progress {
         super::StepProgress::Session(id) => println!("  session {id}"),
         super::StepProgress::Activity(text) => println!("  · {text}"),
@@ -311,7 +311,7 @@ fn traces_a_real_cross_file_bug() {
     git(&["add", "."]);
     git(&["commit", "--quiet", "-m", "add an order summary"]);
 
-    let context = StepContext { run_id: "trace", repository: "octo/app", pull_number: 1, base_ref: "main" };
+    let context = StepContext { run_id: "trace", repository: "octo/app", pull_number: 1, base_ref: "main", review_since: None };
     let report = |progress: super::StepProgress| {
         if let super::StepProgress::Activity(text) = progress {
             println!("  · {text}");
@@ -357,4 +357,19 @@ fn loads_the_skills_of_an_added_folder() {
     std::fs::remove_dir_all(&scratch).unwrap();
 
     assert_eq!(resolve_command(&commands, "team-skills:folder-probe"), Some("team-skills:folder-probe"));
+}
+
+#[test]
+fn a_second_review_looks_only_at_the_changes_since_the_previous_one() {
+    let since = "a".repeat(40);
+    let second = StepContext { review_since: Some(&since), ..context() };
+    let instructions = |kind: SkillKind, context: &StepContext| {
+        let arguments = step_arguments("code-review", kind, context);
+        let index = arguments.iter().position(|argument| argument == "--append-system-prompt").unwrap();
+        arguments[index + 1].clone()
+    };
+
+    assert!(instructions(SkillKind::Review, &second).contains(&format!("`git diff {since}..HEAD`")));
+    assert!(!instructions(SkillKind::Review, &context()).contains("second review"));
+    assert!(!instructions(SkillKind::Transform, &second).contains("second review"));
 }

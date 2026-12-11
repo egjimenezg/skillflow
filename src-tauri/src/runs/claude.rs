@@ -40,6 +40,9 @@ pub struct StepContext<'a> {
     pub repository: &'a str,
     pub pull_number: u64,
     pub base_ref: &'a str,
+    /// For a second review, the commit the previous review ran at: review
+    /// steps look only at what changed since.
+    pub review_since: Option<&'a str>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -199,6 +202,13 @@ fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
          `git diff origin/{}...HEAD`. Nobody can answer questions or approve actions during this run.",
         context.repository, context.pull_number, context.base_ref
     );
+    let scope = match (kind, context.review_since) {
+        (SkillKind::Review, Some(since)) => format!(
+            " This is a second review: the pull request was reviewed at commit {since}, so review only what changed since, \
+             `git diff {since}..HEAD`, and report findings only in those changes. Read the rest of the code for context."
+        ),
+        _ => String::new(),
+    };
     let task = match kind {
         SkillKind::Review => {
             "Report every finding through the structured output, with file paths relative to the repository root. \
@@ -210,7 +220,7 @@ fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
              Finish with a short summary of what you changed."
         }
     };
-    format!("{setting} {task}")
+    format!("{setting}{scope} {task}")
 }
 
 fn application_instructions(context: &StepContext) -> String {

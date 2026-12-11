@@ -94,3 +94,12 @@ fn events_serialize_with_the_webview_tag_and_field_names() {
         json!({ "type": "stepFinished", "nodeId": "a1", "status": "succeeded", "summary": "Done.", "findings": [], "costUsd": 0.25 })
     );
 }
+
+#[test]
+fn a_second_review_needs_a_full_commit_to_start_from() {
+    assert_eq!(validate(&request(json!({ "reviewSince": "b".repeat(40) }))), Ok(()));
+    assert_eq!(
+        validate(&request(json!({ "reviewSince": "HEAD~1" }))),
+        Err("The commit to review the changes since is invalid.".into())
+    );
+}

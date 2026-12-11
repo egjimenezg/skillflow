@@ -7,7 +7,7 @@
 import type { WatchRunState } from "../../lib/tauri/types";
 
 export type {
-  AlreadyRan, CheckTrigger, NeedsAttention, ScheduleWindow, Watch, WatchCheck, WatchDraft, WatchesView, WatchRunState, WatchSchedule,
+  AlreadyRan, CheckTrigger, PickAgain, NeedsAttention, ScheduleWindow, Watch, WatchCheck, WatchDraft, WatchesView, WatchRunState, WatchSchedule,
   WatchStartedRun, WeekDay,
 } from "../../lib/tauri/types";
 

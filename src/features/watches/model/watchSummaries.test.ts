@@ -11,7 +11,7 @@ function check(overrides: Partial<WatchCheck> = {}): WatchCheck {
 }
 
 function started(number: number, startedAt: string | null, state: WatchCheck["started"][number]["state"] = "succeeded") {
-  return { number, title: `PR ${number}`, url: "", runId: `r${number}`, state, startedAt, error: null, attempt: 1 };
+  return { number, title: `PR ${number}`, url: "", runId: `r${number}`, state, startedAt, error: null, attempt: 1, reviewSince: null };
 }
 
 function alreadyRan(number: number, ranAtSha: string | null, headSha: string | null): AlreadyRan {

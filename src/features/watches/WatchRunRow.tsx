@@ -59,6 +59,9 @@ export function WatchRunRow({ started, repository, accountId, slots, onOpen }: {
           <strong>#{started.number}</strong> {started.title}
         </button>
         {started.attempt > 1 && <span className="retry-badge" title="Its previous run at this commit failed, so the watch tried once more.">Retry</span>}
+        {started.reviewSince && (
+          <span className="retry-badge" title={`Its review skills looked only at the changes since ${started.reviewSince.slice(0, 7)}.`}>New commits only</span>
+        )}
         <RunStatus progress={progress} slots={slots} onTriage={() => onOpen(target, "findings")} />
         <button className="select-all-button with-icon small" onClick={() => void openUrl(started.url)} title="Open on GitHub" type="button">
           <ExternalLinkIcon />GitHub
