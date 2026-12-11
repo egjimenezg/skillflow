@@ -34,6 +34,11 @@ export type WorkflowNode = {
   skillName: string;
   kind: SkillKind;
   position: CanvasPosition;
+  /**
+   * What the step gives its skill ahead of time: it runs as
+   * `/<skillName> <input>`, and the skill reads it as its arguments.
+   */
+  input?: string;
 };
 
 export type WorkflowEdge = {

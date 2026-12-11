@@ -17,6 +17,8 @@ export type SkillNodeData = {
   stageNumber: number;
   status: StepStatus | null;
   missing: boolean;
+  /** What the step gives its skill, if anything. */
+  input: string | null;
 };
 
 export type SkillFlowNode = Node<SkillNodeData, "skill">;
@@ -43,6 +45,7 @@ export function toFlowNodes(workflow: Workflow, context: FlowContext, previous: 
         stageNumber: (stageIndex.get(node.id) ?? 0) + 1,
         status: context.statusByNode.get(node.id) ?? null,
         missing: context.missingNodes.has(node.id),
+        input: node.input?.trim() || null,
       },
     };
   });

@@ -44,6 +44,8 @@ use claude::{StepContext, StepProgress, StepResult};
 use findings::Finding;
 
 pub const MAX_STEPS: usize = 20;
+/// The longest input a step can be given, in characters.
+pub const MAX_STEP_INPUT_LENGTH: usize = 4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +93,10 @@ pub struct RunStepRequest {
     pub node_id: String,
     pub skill_name: String,
     pub kind: SkillKind,
+    /// What the user gave the skill ahead of time: it runs as
+    /// `/<skill> <input>`, which the skill reads as its arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
 }
 
 /// The most one step can cost: its budget cap, twice for a review step, which
@@ -505,6 +511,9 @@ pub fn validate(request: &RunRequest) -> Result<(), String> {
         if !valid_identifier(&step.node_id) || !valid_skill_name(&step.skill_name) {
             return Err(format!("The skill \"{}\" can't be run by name.", step.skill_name));
         }
+        if let Some(input) = &step.input {
+            valid_step_input(&step.skill_name, input)?;
+        }
     }
     Ok(())
 }
@@ -515,6 +524,18 @@ pub(crate) fn valid_commit(sha: &str) -> bool {
 
 pub fn valid_identifier(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// A step's input follows its `/name` in the prompt: plain text, lines and
+/// tabs allowed, of a bounded length.
+pub fn valid_step_input(skill_name: &str, input: &str) -> Result<(), String> {
+    if input.chars().count() > MAX_STEP_INPUT_LENGTH {
+        return Err(format!("The input for {skill_name} is longer than {MAX_STEP_INPUT_LENGTH} characters."));
+    }
+    if input.chars().any(|character| character.is_control() && character != '\n' && character != '\t') {
+        return Err(format!("The input for {skill_name} has characters that can't be sent to it."));
+    }
+    Ok(())
 }
 
 /// Skill names become a `/name` prompt, so they must stay a single plain word.

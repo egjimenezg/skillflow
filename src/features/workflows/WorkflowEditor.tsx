@@ -25,6 +25,7 @@ import { toFlowEdges, toFlowNodes, type FlowContext, type SkillFlowNode } from "
 import { SkillKindToggle } from "./SkillKindToggle";
 import { SkillNode } from "./SkillNode";
 import { SkillPicker } from "./SkillPicker";
+import { StepInputField } from "./StepInputField";
 import type { Workflow } from "./types";
 import { useMissingSkillNodes } from "./hooks/useMissingSkillNodes";
 import type { GraphActions } from "./model/graphActions";
@@ -76,6 +77,8 @@ function NodeInspector({ workflow, nodeId, actions, lastRunStep }: {
       <p className="inspector-description">{skill?.description || (skill ? "No description" : "This skill is no longer installed.")}</p>
       <p className="inspector-label">Produces</p>
       <SkillKindToggle kind={node.kind} onChange={(kind) => actions.setNodeKind(nodeId, kind)} />
+      <p className="inspector-label">Input</p>
+      <StepInputField node={node} onChange={(input) => actions.setNodeInput(nodeId, input)} />
       <p className="inspector-label">Runs after</p>
       <p className="inspector-value">{runsAfter.length ? runsAfter.join(", ") : "Nothing — it starts the workflow"}</p>
       <p className="inspector-label">Runs before</p>

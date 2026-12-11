@@ -231,7 +231,12 @@ fn template_of(app: &AppHandle, watch: &Watch) -> Result<(String, Workflow, Vec<
         .ok_or("This watch's workflow template was deleted. Choose another template for it.")?;
     let steps = templates::execution_order(&template.workflow)?
         .into_iter()
-        .map(|node| RunStepRequest { node_id: node.id.clone(), skill_name: node.skill_name.clone(), kind: node.kind })
+        .map(|node| RunStepRequest {
+            node_id: node.id.clone(),
+            skill_name: node.skill_name.clone(),
+            kind: node.kind,
+            input: node.input.clone(),
+        })
         .collect();
     Ok((template.name, template.workflow, steps))
 }

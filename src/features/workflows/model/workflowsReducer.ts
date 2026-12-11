@@ -7,6 +7,7 @@ import {
   moveInSequence,
   moveNode,
   removeNode,
+  setNodeInput,
   setNodeKind,
   type SequenceDirection,
 } from "./graph";
@@ -23,6 +24,7 @@ export type WorkflowChange =
   | { type: "moveNodes"; positions: Record<string, CanvasPosition> }
   | { type: "moveInSequence"; nodeId: string; direction: SequenceDirection }
   | { type: "setNodeKind"; nodeId: string; kind: SkillKind }
+  | { type: "setNodeInput"; nodeId: string; input: string }
   | { type: "tidyLayout" }
   /** Replaces the whole graph, such as with a copy of a template. */
   | { type: "replace"; workflow: Workflow };
@@ -48,6 +50,8 @@ export function applyWorkflowChange(workflow: Workflow, change: WorkflowChange):
       return moveInSequence(workflow, change.nodeId, change.direction);
     case "setNodeKind":
       return setNodeKind(workflow, change.nodeId, change.kind);
+    case "setNodeInput":
+      return setNodeInput(workflow, change.nodeId, change.input);
     case "tidyLayout":
       return layoutByStage(workflow);
     case "replace":

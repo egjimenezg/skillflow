@@ -35,6 +35,9 @@ pub struct WorkflowNode {
     pub skill_name: String,
     pub kind: SkillKind,
     pub position: Position,
+    /// What the step gives its skill as arguments. Since version 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,8 +70,9 @@ pub struct Templates {
     pub templates: Vec<Template>,
 }
 
+/// Version 2 added steps' inputs; a version 1 step has none.
 impl Versioned for Templates {
-    const CURRENT: u32 = 1;
+    const CURRENT: u32 = 2;
     fn version(&self) -> u32 {
         self.version
     }
@@ -171,6 +175,9 @@ pub fn validate(name: &str, workflow: &Workflow) -> Result<(), String> {
         }
         if !runs::valid_skill_name(&node.skill_name) {
             return Err(format!("The skill \"{}\" can't be run by name.", node.skill_name));
+        }
+        if let Some(input) = &node.input {
+            runs::valid_step_input(&node.skill_name, input)?;
         }
         if !node.position.x.is_finite() || !node.position.y.is_finite() {
             return Err("The workflow has a step with no position.".into());

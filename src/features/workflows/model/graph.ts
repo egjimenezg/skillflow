@@ -183,6 +183,15 @@ export function setNodeKind(workflow: Workflow, nodeId: string, kind: SkillKind)
   return { ...workflow, nodes: { ...workflow.nodes, [nodeId]: { ...node, kind } } };
 }
 
+/** Sets what a step gives its skill as arguments; blank input removes it. */
+export function setNodeInput(workflow: Workflow, nodeId: string, input: string): Workflow {
+  const node = workflow.nodes[nodeId];
+  if (!node || (node.input ?? "") === input) return workflow;
+  const { input: _previous, ...rest } = node;
+  const updated = input.trim() ? { ...rest, input } : rest;
+  return { ...workflow, nodes: { ...workflow.nodes, [nodeId]: updated } };
+}
+
 /**
  * Swaps a node with its neighbour in a sequential workflow and rebuilds the
  * chain. The two nodes also swap canvas positions so the graph keeps reading

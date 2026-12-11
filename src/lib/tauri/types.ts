@@ -64,6 +64,8 @@ export type Skill = {
   plugin: string | null;
   /** The name of the added skill folder that provides it. */
   folder: string | null;
+  /** What the skill expects as arguments (its `argument-hint`), such as `[issue-number]`. */
+  argument_hint: string | null;
   /** What a workflow step runs: `/<command>`. Plugin and folder skills are `<plugin>:<name>`. */
   command: string;
 };
@@ -145,7 +147,7 @@ export type RunRequest = {
   repository: string;
   pullNumber: number;
   baseRef: string;
-  steps: { nodeId: string; skillName: string; kind: "transform" | "review" }[];
+  steps: { nodeId: string; skillName: string; kind: "transform" | "review"; input?: string }[];
 };
 
 export type StepOutcome = "succeeded" | "failed" | "cancelled";
@@ -258,6 +260,7 @@ export type TemplateWorkflow = {
     skillName: string;
     kind: "transform" | "review";
     position: { x: number; y: number };
+    input?: string;
   }>;
   edges: { id: string; from: string; to: string }[];
 };

@@ -130,8 +130,14 @@ pub fn resolve_command<'a>(commands: &'a [String], skill_name: &str) -> Option<&
     }
 }
 
-pub fn step_arguments(command: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
-    turn_arguments(&format!("/{command}"), kind, context)
+/// The step's skill as a slash command, followed by the input the user gave
+/// it, if any, which the skill reads as its arguments.
+pub fn step_arguments(command: &str, input: Option<&str>, kind: SkillKind, context: &StepContext) -> Vec<String> {
+    let prompt = match input.map(str::trim).filter(|input| !input.is_empty()) {
+        Some(input) => format!("/{command} {input}"),
+        None => format!("/{command}"),
+    };
+    turn_arguments(&prompt, kind, context)
 }
 
 /// A follow-up turn in a review step's session that asks for its findings
@@ -369,7 +375,7 @@ pub async fn run_step(
     cancel: &mut watch::Receiver<bool>,
     report: &(dyn Fn(StepProgress) + Sync),
 ) -> StepResult {
-    let skill_arguments = step_arguments(command, step.kind, context);
+    let skill_arguments = step_arguments(command, step.input.as_deref(), step.kind, context);
     let skill_turn = match run_turn(tools, worktree, skill_arguments, cancel, report).await {
         Ok(turn) => turn,
         Err(message) => return StepResult::failed(message, None),

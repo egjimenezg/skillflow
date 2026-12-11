@@ -13,7 +13,7 @@ fn context() -> StepContext<'static> {
 }
 
 fn step(kind: SkillKind) -> RunStepRequest {
-    RunStepRequest { node_id: "node-a".into(), skill_name: "code-review".into(), kind }
+    RunStepRequest { node_id: "node-a".into(), skill_name: "code-review".into(), kind, input: None }
 }
 
 fn result(subtype: &str, text: &str, structured_output: Option<serde_json::Value>) -> ResultMessage {
@@ -46,7 +46,7 @@ fn resolves_skills_by_exact_or_unique_plugin_prefixed_name() {
 
 #[test]
 fn review_steps_are_read_only_and_report_through_the_schema() {
-    let arguments = step_arguments("code-review", SkillKind::Review, &context());
+    let arguments = step_arguments("code-review", None, SkillKind::Review, &context());
     let value_after = |flag: &str| {
         arguments.iter().position(|argument| argument == flag).map(|index| arguments[index + 1].as_str())
     };
@@ -63,7 +63,7 @@ fn review_steps_are_read_only_and_report_through_the_schema() {
 
 #[test]
 fn transform_steps_may_edit_and_have_no_schema() {
-    let arguments = step_arguments("refactor", SkillKind::Transform, &context());
+    let arguments = step_arguments("refactor", None, SkillKind::Transform, &context());
 
     assert!(arguments.windows(2).any(|pair| pair == ["--permission-mode", "acceptEdits"]));
     assert!(arguments.iter().any(|argument| argument.contains("Edit,Write")));
@@ -265,7 +265,7 @@ fn runs_real_steps_against_a_scratch_repository() {
 
         for (skill, kind) in [("simplify", SkillKind::Transform), ("code-review", SkillKind::Review)] {
             let command = resolve_command(&commands, skill).unwrap();
-            let step = RunStepRequest { node_id: skill.into(), skill_name: skill.into(), kind };
+            let step = RunStepRequest { node_id: skill.into(), skill_name: skill.into(), kind, input: None };
             println!("{skill}:");
             let result = super::run_step(tools, &repository, command, &step, &context, &mut cancelled, &report).await;
             println!("  => {:?} ${:?}: {}", result.outcome, result.cost_usd, result.summary);
@@ -322,7 +322,7 @@ fn traces_a_real_cross_file_bug() {
         let commands = super::available_commands(tools, &repository).await.unwrap();
         let (_cancel, mut cancelled) = tokio::sync::watch::channel(false);
         let command = resolve_command(&commands, "code-review").unwrap();
-        let step = RunStepRequest { node_id: "review".into(), skill_name: "code-review".into(), kind: SkillKind::Review };
+        let step = RunStepRequest { node_id: "review".into(), skill_name: "code-review".into(), kind: SkillKind::Review, input: None };
         let result = super::run_step(tools, &repository, command, &step, &context, &mut cancelled, &report).await;
         println!("=> {:?} ${:?}: {}", result.outcome, result.cost_usd, result.summary);
         for finding in &result.findings {
@@ -364,7 +364,7 @@ fn a_second_review_looks_only_at_the_changes_since_the_previous_one() {
     let since = "a".repeat(40);
     let second = StepContext { review_since: Some(&since), ..context() };
     let instructions = |kind: SkillKind, context: &StepContext| {
-        let arguments = step_arguments("code-review", kind, context);
+        let arguments = step_arguments("code-review", None, kind, context);
         let index = arguments.iter().position(|argument| argument == "--append-system-prompt").unwrap();
         arguments[index + 1].clone()
     };
@@ -372,4 +372,12 @@ fn a_second_review_looks_only_at_the_changes_since_the_previous_one() {
     assert!(instructions(SkillKind::Review, &second).contains(&format!("`git diff {since}..HEAD`")));
     assert!(!instructions(SkillKind::Review, &context()).contains("second review"));
     assert!(!instructions(SkillKind::Transform, &second).contains("second review"));
+}
+
+#[test]
+fn a_step_gives_its_skill_the_input_as_arguments() {
+    let with_input = step_arguments("release-notes", Some("  since v2.3, in Spanish \n"), SkillKind::Transform, &context());
+    let blank = step_arguments("release-notes", Some("   "), SkillKind::Transform, &context());
+
+    assert_eq!((with_input[1].as_str(), blank[1].as_str()), ("/release-notes since v2.3, in Spanish", "/release-notes"));
 }

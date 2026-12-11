@@ -14,6 +14,7 @@ import {
   moveInSequence,
   removeNode,
   ROW_SPACING,
+  setNodeInput,
   STAGE_SPACING,
 } from "./graph";
 import type { Workflow } from "../types";
@@ -197,5 +198,18 @@ describe("layoutByStage", () => {
       b: { x: STAGE_SPACING, y: -ROW_SPACING / 2 },
       c: { x: STAGE_SPACING, y: ROW_SPACING / 2 },
     });
+  });
+});
+
+describe("setNodeInput", () => {
+  it("keeps the input a step gives its skill, and removes it when blank", () => {
+    const workflow = chain("notes");
+    const withInput = setNodeInput(workflow, "notes", "in Spanish");
+
+    expect({
+      set: withInput.nodes.notes.input,
+      cleared: "input" in setNodeInput(withInput, "notes", "  ").nodes.notes,
+      unchanged: setNodeInput(withInput, "notes", "in Spanish") === withInput,
+    }).toEqual({ set: "in Spanish", cleared: false, unchanged: true });
   });
 });

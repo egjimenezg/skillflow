@@ -103,3 +103,18 @@ fn a_second_review_needs_a_full_commit_to_start_from() {
         Err("The commit to review the changes since is invalid.".into())
     );
 }
+
+#[test]
+fn refuses_step_input_that_cannot_be_sent() {
+    let step_with = |input: String| json!({ "steps": [{ "nodeId": "a1b2", "skillName": "notes", "kind": "transform", "input": input }] });
+
+    assert_eq!(validate(&request(step_with("in Spanish\nfor v2".into()))), Ok(()));
+    assert_eq!(
+        validate(&request(step_with("x".repeat(4001)))),
+        Err("The input for notes is longer than 4000 characters.".into())
+    );
+    assert_eq!(
+        validate(&request(step_with("bell\u{7}".into()))),
+        Err("The input for notes has characters that can't be sent to it.".into())
+    );
+}

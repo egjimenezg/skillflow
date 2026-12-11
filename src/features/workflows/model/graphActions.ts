@@ -21,6 +21,7 @@ export function graphActions(apply: (change: WorkflowChange) => void) {
     moveNodes: (positions: Record<string, CanvasPosition>) => apply({ type: "moveNodes", positions }),
     moveInSequence: (nodeId: string, direction: SequenceDirection) => apply({ type: "moveInSequence", nodeId, direction }),
     setNodeKind: (nodeId: string, kind: SkillKind) => apply({ type: "setNodeKind", nodeId, kind }),
+    setNodeInput: (nodeId: string, input: string) => apply({ type: "setNodeInput", nodeId, input }),
     tidyLayout: () => apply({ type: "tidyLayout" }),
   };
 }

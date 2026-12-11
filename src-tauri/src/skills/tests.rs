@@ -124,3 +124,15 @@ fn scans_the_local_skills_directory() {
         );
     }
 }
+
+#[test]
+fn reads_what_a_skill_expects_as_arguments() {
+    let root = ScratchDirectory::new("argument-hint");
+    root.write_skill("fix-issue", "---\nname: fix-issue\ndescription: Fixes an issue\nargument-hint: [issue-number]\n---\n");
+    root.write_skill("tidy", "---\nname: tidy\ndescription: Tidies up\n---\n");
+
+    let inventory = read_inventory(&root.0, Path::new("/definitely/not/a/real/directory"), Vec::new()).unwrap();
+    let hints: Vec<(&str, Option<&str>)> =
+        inventory.skills.iter().map(|skill| (skill.name.as_str(), skill.argument_hint.as_deref())).collect();
+    assert_eq!(hints, vec![("fix-issue", Some("[issue-number]")), ("tidy", None)]);
+}

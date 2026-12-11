@@ -32,6 +32,9 @@ pub struct Skill {
     pub plugin: Option<String>,
     /// The name of the added skill folder that provides it (`folders.rs`).
     pub folder: Option<String>,
+    /// The skill's `argument-hint`: what it expects as arguments, such as
+    /// `[issue-number]`, shown where a workflow step's input is typed.
+    pub argument_hint: Option<String>,
     /// What a workflow step runs it as: `/<command>`. A plugin's or an added
     /// folder's skills are namespaced, as `<plugin>:<name>`.
     pub command: String,
@@ -130,6 +133,7 @@ fn read_skill(path: &Path) -> Option<Skill> {
         command: name.clone(),
         plugin: None,
         folder: None,
+        argument_hint: scalar("argument-hint").filter(|hint| !hint.is_empty()),
         name,
         description: scalar("description").unwrap_or_default(),
         source: directory.to_string_lossy().to_string(),

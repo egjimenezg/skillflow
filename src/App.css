@@ -583,3 +583,8 @@ input::placeholder { color: #a9abb0; }
 .watch-flow .react-flow__edge-text { fill: #6b6e73; font-size: 9px; }
 .review-again-choices { align-items: center; display: inline-flex; gap: 6px; }
 .pick-again-note { color: #55621c; font-size: 10px; font-weight: 600; }
+
+/* Step inputs */
+.step-input { background: #fff; border: 1px solid #dededa; border-radius: 6px; color: #3b3d42; display: block; font-family: inherit; font-size: 10.5px; margin-top: 5px; padding: 5px 8px; resize: vertical; width: 100%; }
+.step-info .step-input { max-width: 340px; }
+.skill-node-input { color: #6b6e73; display: block; font-style: italic; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -68,7 +68,7 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
         repository: pullRequest.repository_full_name,
         pullNumber: pullRequest.number,
         baseRef: pullRequest.base.ref,
-        steps: run.steps.map(({ nodeId, skillName, kind }) => ({ nodeId, skillName, kind })),
+        steps: run.steps.map(({ nodeId, skillName, kind }) => ({ nodeId, skillName, kind, input: workflow.nodes[nodeId]?.input?.trim() || undefined })),
       },
       progress,
     ).catch((reason) => progress({ type: "runFinished", error: commandErrorMessage(reason, "The run could not start.") }));

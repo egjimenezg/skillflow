@@ -26,6 +26,7 @@ export function SkillNode({ data, selected }: NodeProps<SkillFlowNode>) {
           {data.status && <span className="node-status"> · {statusLabels[data.status]}</span>}
           {data.missing && <span className="missing-skill"> · missing</span>}
         </small>
+        {data.input && <small className="skill-node-input" title={data.input}>“{data.input}”</small>}
       </div>
       <Handle className="skill-handle" position={Position.Right} type="source" />
     </div>

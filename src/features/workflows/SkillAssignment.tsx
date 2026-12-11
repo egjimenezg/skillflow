@@ -1,6 +1,7 @@
 import { executionStages, isSequential } from "./model/graph";
 import { SkillKindToggle } from "./SkillKindToggle";
 import { SkillPicker } from "./SkillPicker";
+import { StepInputField } from "./StepInputField";
 import type { Workflow, WorkflowNode } from "./types";
 import { useMissingSkillNodes } from "./hooks/useMissingSkillNodes";
 import type { GraphActions } from "./model/graphActions";
@@ -19,7 +20,8 @@ function StepRow({ node, stepNumber, isFirst, isLast, reorderable, missing, acti
       <span className="step-number">{stepNumber}</span>
       <div className="step-info">
         <strong>{node.skillName}</strong>
-        {missing && <small className="missing-skill">Not found in ~/.claude/skills</small>}
+        {missing && <small className="missing-skill">Not found in your skills</small>}
+        <StepInputField compact node={node} onChange={(input) => actions.setNodeInput(node.id, input)} />
       </div>
       <SkillKindToggle kind={node.kind} onChange={(kind) => actions.setNodeKind(node.id, kind)} />
       {reorderable && (

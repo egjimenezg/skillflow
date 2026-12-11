@@ -12,6 +12,7 @@ fn node(id: &str, kind: SkillKind, x: f64, y: f64) -> WorkflowNode {
         skill_name: format!("skill-{id}"),
         kind,
         position: Position { x, y },
+        input: None,
     }
 }
 
@@ -117,5 +118,21 @@ fn saves_overwrites_by_id_and_refuses_a_second_template_with_the_same_name() {
             Ok(true),
             1,
         )
+    );
+}
+
+#[test]
+fn reads_a_version_1_step_without_input_and_keeps_an_input_it_is_given() {
+    let old: WorkflowNode = serde_json::from_value(serde_json::json!({
+        "id": "a", "skillId": "/skills/a/SKILL.md", "skillName": "notes", "kind": "transform", "position": { "x": 0, "y": 0 }
+    }))
+    .unwrap();
+    let with_input = WorkflowNode { input: Some("in Spanish".into()), ..old.clone() };
+
+    assert_eq!(old.input, None);
+    assert_eq!(validate("Notes", &workflow(vec![with_input], vec![])), Ok(()));
+    assert_eq!(
+        validate("Notes", &workflow(vec![WorkflowNode { input: Some("x".repeat(4001)), ..old }], vec![])),
+        Err("The input for notes is longer than 4000 characters.".to_string())
     );
 }
