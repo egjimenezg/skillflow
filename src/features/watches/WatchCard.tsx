@@ -8,7 +8,6 @@ import { formatCost } from "../workflow-runs/StepDetails";
 import { scheduleSummary } from "./model/schedules";
 import { checkOutcome, sinceLastRun, triggerLabels } from "./model/watchSummaries";
 import type { AlreadyRan, PickAgain, Watch, WatchCheck } from "./types";
-import { WatchFlow } from "./WatchFlow";
 import { WatchRunRow, type OpenWorkspace, type SlotsInUse, type WorkspaceTarget } from "./WatchRunRow";
 
 /** A local date and time, such as "Mon, Dec 7, 09:00". */
@@ -35,7 +34,6 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
 }) {
   const [error, setError] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [showingFlow, setShowingFlow] = useState(false);
   const [latest, ...earlier] = watch.checks;
 
   async function act(action: () => Promise<void>, fallback: string) {
@@ -103,12 +101,6 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
         </p>
       )}
 
-      {/* React Flow measures its nodes when it mounts, and a closed section has no size, so it mounts on open. */}
-      <details className="watch-flow-details" onToggle={(event) => setShowingFlow(event.currentTarget.open)}>
-        <summary>How this watch treats a pull request{eligibleSummary(latest)}</summary>
-        {showingFlow && <WatchFlow watch={watch} />}
-      </details>
-
       {latest && <CheckDetails check={latest} onError={setError} onOpen={open} slots={slots} watch={watch} />}
       {earlier.length > 0 && (
         <details className="earlier-checks">
@@ -118,16 +110,6 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
       )}
     </article>
   );
-}
-
-/** " · 2 eligible for a second review", from the latest check. */
-function eligibleSummary(check: WatchCheck | undefined) {
-  if (!check) return "";
-  const eligible = check.alreadyRan.filter((pull) => {
-    const since = sinceLastRun(pull, check);
-    return since.kind === "newCommits" && since.canReviewAgain;
-  }).length;
-  return eligible ? ` · ${eligible} eligible for a second review` : "";
 }
 
 /** What one check found, started and left, with any error exactly as reported. */

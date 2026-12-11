@@ -559,28 +559,9 @@ input::placeholder { color: #a9abb0; }
 .link-button.danger { color: #b0443a; }
 .review-requested { color: #6d7a2a; font-weight: 600; }
 
-/* Review watch flow */
+/* Watched pull requests that already ran */
 .run-state.eligible { background: #f1f7d6; color: #55621c; }
 .check-list .since-last-run { color: #6b6e73; flex-basis: 100%; font-size: 10.5px; margin: 0; padding-left: 4px; }
-.watch-flow-details { margin: 4px 0 8px; }
-.watch-flow-details summary { background: #f4f6ea; border: 1px solid #e1e6c8; border-radius: 8px; color: #4f5b16; cursor: pointer; font-size: 12px; font-weight: 600; padding: 7px 10px; }
-.watch-flow { background: #fafaf8; border: 1px solid #ecece8; border-radius: 10px; height: 250px; margin-top: 8px; }
-.watch-stage { background: #fff; border: 1px solid #dcddd8; border-left-width: 3px; border-radius: 10px; box-shadow: 0 1px 3px rgba(20,20,20,.06); padding: 8px 11px; width: 178px; }
-.watch-stage.neutral { border-left-color: #94969a; }
-.watch-stage.running { border-left-color: #4a7bd6; }
-.watch-stage.good { border-left-color: #6d9a2a; }
-.watch-stage.warning { border-left-color: #b75555; }
-.watch-stage.idle { border-style: dashed; opacity: .6; }
-.watch-stage.occupied { box-shadow: 0 0 0 3px rgba(217,255,90,.45); }
-.watch-stage-title { align-items: center; display: flex; gap: 6px; justify-content: space-between; }
-.watch-stage-title strong { color: #292b30; font-size: 11px; }
-.watch-stage small { color: #8b8e92; display: block; font-size: 9px; margin-top: 2px; }
-.watch-stage-count { background: #222429; border-radius: 6px; color: #d9ff5a; font-size: 9px; font-weight: 700; min-width: 18px; padding: 2px 5px; text-align: center; }
-.watch-stage-pulls { color: #3b3d42; font-family: ui-monospace, monospace; font-size: 9.5px; margin: 5px 0 0; }
-.watch-stage-handle { opacity: 0; }
-.watch-flow-edge .react-flow__edge-path { stroke: #c9cac4; }
-.watch-flow-edge.active .react-flow__edge-path { stroke: #8aa13a; }
-.watch-flow .react-flow__edge-text { fill: #6b6e73; font-size: 9px; }
 .review-again-choices { align-items: center; display: inline-flex; gap: 6px; }
 .pick-again-note { color: #55621c; font-size: 10px; font-weight: 600; }
 
