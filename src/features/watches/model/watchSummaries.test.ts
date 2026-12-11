@@ -1,38 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import type { Watch, WatchCheck } from "./types";
-import { checkOutcome, scheduleSummary, watchedPullRequests } from "./watchSummaries";
+import type { Watch, WatchCheck } from "../types";
+import { checkOutcome, failuresToSee, slotUsage, watchedPullRequests } from "./watchSummaries";
 
 function check(overrides: Partial<WatchCheck> = {}): WatchCheck {
   return {
     id: "c1", trigger: "scheduled", startedAt: "2026-12-07T15:00:00Z", finishedAt: "2026-12-07T15:20:00Z",
-    error: null, waitingOnReview: 7, started: [], alreadyRan: [], notStarted: [], leftForNextCheck: 0, ...overrides,
+    error: null, waitingOnReview: 7, started: [], alreadyRan: [], notStarted: [], needsAttention: [], leftForNextCheck: 0, ...overrides,
   };
 }
 
 function started(number: number, startedAt: string | null, state: WatchCheck["started"][number]["state"] = "succeeded") {
-  return { number, title: `PR ${number}`, url: "", runId: `r${number}`, state, startedAt, error: null };
+  return { number, title: `PR ${number}`, url: "", runId: `r${number}`, state, startedAt, error: null, attempt: 1 };
 }
 
 function watch(id: string, checks: WatchCheck[]): Watch {
   return {
     id, accountId: 1, accountLogin: "you", repository: "octo/app", enabled: true,
-    schedule: { time: "09:00", days: [] }, templateId: "t", batchSize: 3, pickAgain: [], lastHandledSlot: null,
+    schedule: { kind: "manual" }, templateId: "t", batchSize: 3, pickAgain: [], lastHandledSlot: null,
     checks, nextCheck: null, checking: false, templateName: "Review", worstCaseCostUsd: 30,
   };
 }
-
-describe("scheduleSummary", () => {
-  it("names common sets of days and lists the others", () => {
-    expect([
-      scheduleSummary({ time: "09:00", days: ["fri", "mon", "tue", "wed", "thu"] }),
-      scheduleSummary({ time: "09:00", days: ["sun", "sat"] }),
-      scheduleSummary({ time: "07:30", days: ["thu", "mon"] }),
-      scheduleSummary({ time: "09:00", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }),
-      scheduleSummary({ time: "09:00", days: [] }),
-    ]).toEqual(["09:00 on weekdays", "09:00 on weekends", "07:30 on Mon, Thu", "09:00 every day", "Only when you check it"]);
-  });
-});
 
 describe("checkOutcome", () => {
   it("counts what the check started, skipped and left", () => {
@@ -44,10 +32,12 @@ describe("checkOutcome", () => {
       })),
       checkOutcome(check({ waitingOnReview: 0 })),
       checkOutcome(check({ waitingOnReview: null, error: "GitHub denied this request." })),
+      checkOutcome(check({ waitingOnReview: null, finishedAt: null })),
     ]).toEqual([
-      "2 started of 7 waiting on your review · 1 already ran · 4 left for the next check",
+      "Found 7 waiting on your review · started 2 · skipped 1 already ran · 4 left for the next check",
       "Nothing waiting on your review",
       "Didn't reach GitHub",
+      "Searching GitHub…",
     ]);
   });
 });
@@ -63,5 +53,24 @@ describe("watchedPullRequests", () => {
       "octo/app#1": { startedAt: "2026-12-07T15:02:00Z", state: "running" },
       "octo/app#2": { startedAt: "2026-12-04T15:00:00Z", state: "succeeded" },
     });
+  });
+});
+
+describe("slotUsage", () => {
+  it("counts running and queued watch runs across every watch and check", () => {
+    const first = watch("a", [check({ started: [started(1, "x", "running"), started(2, null, "queued"), started(3, "x")] })]);
+    const second = watch("b", [check({ started: [started(4, null, "queued")] }), check({ started: [started(5, "x", "running")] })]);
+
+    expect(slotUsage([first, second])).toEqual({ running: 2, waiting: 2 });
+  });
+});
+
+describe("failuresToSee", () => {
+  it("counts failed runs and pull requests needing attention in each watch's latest check only", () => {
+    const attention = { number: 9, title: "", url: "", headSha: "abc", failures: 2, lastFailedAt: "2026-12-07T15:00:00Z", lastError: "boom" };
+    const latest = check({ started: [started(1, "x", "failed"), started(2, "x")], needsAttention: [attention] });
+    const older = check({ started: [started(3, "x", "failed")] });
+
+    expect(failuresToSee([watch("a", [latest, older]), watch("b", [])])).toBe(2);
   });
 });

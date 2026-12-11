@@ -7,7 +7,8 @@
 import type { WatchRunState } from "../../lib/tauri/types";
 
 export type {
-  CheckTrigger, Watch, WatchCheck, WatchDraft, WatchesView, WatchRunState, WatchSchedule, WeekDay,
+  CheckTrigger, NeedsAttention, ScheduleWindow, Watch, WatchCheck, WatchDraft, WatchesView, WatchRunState, WatchSchedule,
+  WatchStartedRun, WeekDay,
 } from "../../lib/tauri/types";
 
 /** The latest run a watch started for one pull request, for the dashboard. */

@@ -11,6 +11,7 @@ fn run(number: u64, state: RunState) -> StartedRun {
         state,
         started_at: None,
         error: None,
+        attempt: 1,
     }
 }
 
@@ -28,7 +29,7 @@ fn a_check_left_running_when_skillflow_closed_is_closed_at_the_next_launch() {
             account_login: "you".into(),
             repository: "octo/app".into(),
             enabled: true,
-            schedule: Schedule { time: "09:00".into(), days: vec![] },
+            schedule: Schedule::Manual,
             template_id: "t".into(),
             batch_size: 3,
             pick_again: vec![],
@@ -43,6 +44,7 @@ fn a_check_left_running_when_skillflow_closed_is_closed_at_the_next_launch() {
                 started: vec![run(1, RunState::Succeeded), run(2, RunState::Running), run(3, RunState::Queued)],
                 already_ran: vec![],
                 not_started: vec![],
+                needs_attention: vec![],
                 left_for_next_check: 0,
             }],
         });
@@ -63,6 +65,40 @@ fn a_check_left_running_when_skillflow_closed_is_closed_at_the_next_launch() {
                 StartedRun { state: RunState::Failed, error: closed.clone(), ..run(2, RunState::Running) },
                 StartedRun { state: RunState::Failed, error: closed, ..run(3, RunState::Queued) },
             ]
+        )
+    );
+}
+
+#[test]
+fn reads_a_watches_file_from_before_schedule_kinds_and_saves_it_in_the_current_format() {
+    let folder = std::env::temp_dir().join(format!("skillflow-watches-v1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("watches.json");
+    std::fs::write(
+        &path,
+        r#"{ "version": 1, "maxParallelRuns": 3, "watches": [{
+            "id": "w", "accountId": 1, "accountLogin": "you", "repository": "octo/app", "enabled": true,
+            "schedule": { "time": "09:00", "days": ["mon"] }, "templateId": "t", "batchSize": 3,
+            "checks": [{ "id": "c", "trigger": "manual", "startedAt": "2026-12-04T15:00:00Z", "finishedAt": "2026-12-04T15:10:00Z",
+                         "error": null, "waitingOnReview": 1, "alreadyRan": [], "notStarted": [], "leftForNextCheck": 0,
+                         "started": [{ "number": 7, "title": "t", "url": "", "runId": "r", "state": "succeeded", "startedAt": null, "error": null }] }]
+        }] }"#,
+    )
+    .unwrap();
+
+    let file = WatchesFile::load(path.clone());
+    let watch = file.read().unwrap().watches[0].clone();
+    file.update(|_| Ok(())).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+
+    assert_eq!(
+        (watch.schedule, watch.checks[0].started[0].attempt, saved["version"].clone(), saved["watches"][0]["schedule"]["kind"].clone()),
+        (
+            Schedule::Daily { time: "09:00".into(), days: vec![super::schedule::Day::Mon] },
+            1,
+            serde_json::json!(2),
+            serde_json::json!("daily"),
         )
     );
 }

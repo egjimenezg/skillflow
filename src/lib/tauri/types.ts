@@ -257,12 +257,49 @@ export type WorkflowTemplate = {
   stepCount: number;
   /** The most one run of it can cost, at every step's budget cap. */
   worstCaseCostUsd: number;
+  /** The repositories of the watches that run it. */
+  usedBy: string[];
 };
 
 export type WeekDay = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
-/** When a watch checks, in the computer's time zone. No days: only when asked. */
-export type WatchSchedule = { time: string; days: WeekDay[] };
+/** `HH:MM`–`HH:MM`, both ends included, on the same day. */
+export type ScheduleWindow = { start: string; end: string };
+
+/**
+ * When a watch checks, in the computer's time zone. Mirrors `watches::schedule::Schedule`.
+ * `every` counts from the window's start, or from midnight without one.
+ */
+export type WatchSchedule =
+  | { kind: "manual" }
+  | { kind: "daily"; time: string; days: WeekDay[] }
+  | { kind: "every"; minutes: number; window: ScheduleWindow | null; days: WeekDay[] };
+
+/** A run a check started (`watches::StartedRun`). */
+export type WatchStartedRun = {
+  number: number;
+  title: string;
+  url: string;
+  runId: string;
+  state: WatchRunState;
+  startedAt: string | null;
+  /** Exactly as reported. */
+  error: string | null;
+  /** 1 for a first run at the pull request's commit, 2 for the retry after a failure. */
+  attempt: number;
+};
+
+/** A pull request whose watch runs failed twice at its current commit, so it waits for the user. */
+export type NeedsAttention = {
+  number: number;
+  title: string;
+  url: string;
+  headSha: string;
+  failures: number;
+  lastFailedAt: string;
+  /** Exactly as reported. */
+  lastError: string;
+};
 
 export type CheckTrigger = "scheduled" | "catchUp" | "manual";
 
@@ -278,10 +315,11 @@ export type WatchCheck = {
   /** Why the check failed, exactly as GitHub, `gh` or Skillflow reported it. */
   error: string | null;
   waitingOnReview: number | null;
-  started: { number: number; title: string; url: string; runId: string; state: WatchRunState; startedAt: string | null; error: string | null }[];
+  started: WatchStartedRun[];
   /** Already finished a workflow, so not picked again unless asked. */
   alreadyRan: { number: number; title: string; url: string; finishedAt: string; startedBy: "you" | "watch" }[];
   notStarted: { number: number; title: string; url: string; reason: string }[];
+  needsAttention: NeedsAttention[];
   leftForNextCheck: number;
 };
 
@@ -335,6 +373,7 @@ export type WatchRunStarted = {
   url: string;
   headSha: string;
   baseRef: string;
+  templateId: string;
   templateName: string;
   workflow: TemplateWorkflow;
   steps: RunRequest["steps"];

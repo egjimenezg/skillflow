@@ -77,6 +77,7 @@ pub struct SavedAccounts {
 }
 
 impl Versioned for SavedAccounts {
+    const CURRENT: u32 = 1;
     fn version(&self) -> u32 {
         self.version
     }

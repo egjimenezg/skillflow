@@ -1,32 +1,36 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useState } from "react";
+import { useState, type Ref } from "react";
 
 import { relativeDate } from "../../lib/date";
 import { commandErrorMessage } from "../../lib/tauri/github";
 import { checkWatchNow, deleteWatch, setPickAgain, setWatchEnabled } from "../../lib/tauri/watches";
 import { formatCost } from "../workflow-runs/StepDetails";
-import type { Watch, WatchCheck, WatchRunState } from "./types";
-import { checkOutcome, scheduleSummary, triggerLabels } from "./watchSummaries";
-
-const runStateLabels: Record<WatchRunState, string> = {
-  queued: "Waiting for a slot",
-  running: "Running",
-  succeeded: "Finished",
-  failed: "Failed",
-  cancelled: "Cancelled",
-};
+import { scheduleSummary } from "./model/schedules";
+import { checkOutcome, triggerLabels } from "./model/watchSummaries";
+import type { Watch, WatchCheck } from "./types";
+import { WatchRunRow, type OpenWorkspace, type SlotsInUse, type WorkspaceTarget } from "./WatchRunRow";
 
 /** A local date and time, such as "Mon, Dec 7, 09:00". */
 function when(value: string) {
   return new Date(value).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-/** One review watch: its settings, its next check, and what its recent checks did. */
-export function WatchCard({ watch, accountConnected, onEdit }: {
+/** What "Check now" does, with this watch's own template and batch size. */
+function checkNowHelp(watch: Watch) {
+  const template = watch.templateName ? `“${watch.templateName}”` : "its workflow";
+  const batch = `up to ${watch.batchSize} of them`;
+  return `Check now looks for pull requests waiting on your review right away and starts ${template} on ${batch}, oldest request first. It doesn't change the next scheduled check.`;
+}
+
+/** One review watch: its settings, its next check, and what its recent checks did, live. */
+export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref }: {
   watch: Watch;
   /** Whether the watch's account is connected now; checks fail until it is. */
   accountConnected: boolean;
+  slots: SlotsInUse;
   onEdit: () => void;
+  onOpen: OpenWorkspace;
+  ref?: Ref<HTMLElement>;
 }) {
   const [error, setError] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -41,8 +45,12 @@ export function WatchCard({ watch, accountConnected, onEdit }: {
     }
   }
 
+  const open = (target: WorkspaceTarget, tab: "workflow" | "findings") =>
+    void act(() => onOpen(target, tab), "The pull request couldn't be opened.");
+  const nextCheck = watch.nextCheck ? `${when(watch.nextCheck)} (${relativeDate(watch.nextCheck)})` : null;
+
   return (
-    <article className={`panel watch-card ${watch.enabled ? "" : "off"}`} aria-label={`Review watch on ${watch.repository}`}>
+    <article className={`panel watch-card ${watch.enabled ? "" : "off"}`} aria-label={`Review watch on ${watch.repository}`} ref={ref}>
       <header className="watch-header">
         <div>
           <h3>{watch.repository}</h3>
@@ -56,7 +64,13 @@ export function WatchCard({ watch, accountConnected, onEdit }: {
             <input checked={watch.enabled} onChange={(event) => act(() => setWatchEnabled(watch.id, event.target.checked), "The watch couldn't be switched.")} type="checkbox" />
             <span>{watch.enabled ? "On" : "Off"}</span>
           </label>
-          <button className="select-all-button" disabled={watch.checking} onClick={() => act(() => checkWatchNow(watch.id), "The check couldn't start.")} type="button">
+          <button
+            className="select-all-button"
+            disabled={watch.checking}
+            onClick={() => act(() => checkWatchNow(watch.id), "The check couldn't start.")}
+            title={`${checkNowHelp(watch)}${nextCheck ? ` Next scheduled check: ${nextCheck}.` : ""}`}
+            type="button"
+          >
             {watch.checking ? <><span className="spinner dark" />Checking…</> : "Check now"}
           </button>
           <button className="select-all-button" onClick={onEdit} type="button">Edit</button>
@@ -70,13 +84,14 @@ export function WatchCard({ watch, accountConnected, onEdit }: {
           </button>
         </div>
       </header>
+      <p className="field-note check-now-help">{checkNowHelp(watch)}</p>
 
       {!accountConnected && <p className="watch-warning">@{watch.accountLogin} needs reconnecting. Until then, every check fails.</p>}
       {!watch.templateName && <p className="watch-warning">Its workflow template was deleted. Edit the watch to choose another one.</p>}
       {error && <div className="error-message" role="alert">{error}</div>}
 
       <dl className="watch-times">
-        <div><dt>Next check</dt><dd>{watch.nextCheck ? `${when(watch.nextCheck)} (${relativeDate(watch.nextCheck)})` : watch.enabled ? "None scheduled" : "Off"}</dd></div>
+        <div><dt>Next check</dt><dd>{nextCheck ?? (watch.schedule.kind === "manual" ? "Only when you press Check now" : watch.enabled ? "None scheduled" : "Off")}</dd></div>
         <div><dt>Last check</dt><dd>{latest ? `${when(latest.startedAt)} · ${triggerLabels[latest.trigger]}` : "Never"}</dd></div>
       </dl>
 
@@ -86,11 +101,11 @@ export function WatchCard({ watch, accountConnected, onEdit }: {
         </p>
       )}
 
-      {latest && <CheckDetails check={latest} watch={watch} onError={setError} />}
+      {latest && <CheckDetails check={latest} onError={setError} onOpen={open} slots={slots} watch={watch} />}
       {earlier.length > 0 && (
         <details className="earlier-checks">
           <summary>{earlier.length} earlier check{earlier.length === 1 ? "" : "s"}</summary>
-          {earlier.map((check) => <CheckDetails check={check} key={check.id} watch={watch} onError={setError} />)}
+          {earlier.map((check) => <CheckDetails check={check} key={check.id} onError={setError} onOpen={open} slots={slots} watch={watch} />)}
         </details>
       )}
     </article>
@@ -98,7 +113,13 @@ export function WatchCard({ watch, accountConnected, onEdit }: {
 }
 
 /** What one check found, started and left, with any error exactly as reported. */
-function CheckDetails({ check, watch, onError }: { check: WatchCheck; watch: Watch; onError: (message: string) => void }) {
+function CheckDetails({ check, watch, slots, onOpen, onError }: {
+  check: WatchCheck;
+  watch: Watch;
+  slots: SlotsInUse;
+  onOpen: (target: WorkspaceTarget, tab: "workflow" | "findings") => void;
+  onError: (message: string) => void;
+}) {
   async function pickAgain(number: number, pick: boolean) {
     try {
       await setPickAgain(watch.id, number, pick);
@@ -106,6 +127,15 @@ function CheckDetails({ check, watch, onError }: { check: WatchCheck; watch: Wat
       onError(commandErrorMessage(reason, "That pull request couldn't be picked again."));
     }
   }
+
+  const pickAgainButton = (number: number, label: string) => {
+    const picked = watch.pickAgain.includes(number);
+    return (
+      <button className="link-button" onClick={() => void pickAgain(number, !picked)} type="button">
+        {picked ? "Don't pick again" : label}
+      </button>
+    );
+  };
 
   return (
     <section className="check-details" aria-label={`Check of ${when(check.startedAt)}`}>
@@ -115,33 +145,37 @@ function CheckDetails({ check, watch, onError }: { check: WatchCheck; watch: Wat
       </p>
       {check.error && <p className="run-error" role="alert">{check.error}</p>}
       {check.started.length > 0 && (
-        <ul className="check-list">
+        <ul className="watch-runs">
           {check.started.map((run) => (
-            <li key={run.runId}>
-              <span className={`run-state ${run.state}`}>{runStateLabels[run.state]}</span>
-              <button className="link-button" onClick={() => void openUrl(run.url)} type="button">#{run.number}</button>
-              <span className="check-title">{run.title}</span>
-              {run.error && <small className="check-error">{run.error}</small>}
+            <WatchRunRow accountId={watch.accountId} key={run.runId} onOpen={onOpen} repository={watch.repository} slots={slots} started={run} />
+          ))}
+        </ul>
+      )}
+      {check.needsAttention.length > 0 && (
+        <ul className="check-list attention" aria-label="Needs attention">
+          {check.needsAttention.map((pull) => (
+            <li key={pull.number}>
+              <span className="run-state failed">Needs attention</span>
+              <button className="link-button" onClick={() => onOpen({ accountId: watch.accountId, repository: watch.repository, number: pull.number }, "workflow")} type="button">#{pull.number}</button>
+              <span className="check-title">{pull.title}</span>
+              <small>Failed {pull.failures} times at {pull.headSha.slice(0, 7)}, last {relativeDate(pull.lastFailedAt)}. Not retried until it gets new commits.</small>
+              {pickAgainButton(pull.number, "Try again next check")}
+              <p className="run-error check-error">{pull.lastError}</p>
             </li>
           ))}
         </ul>
       )}
       {check.alreadyRan.length > 0 && (
         <ul className="check-list skipped">
-          {check.alreadyRan.map((pull) => {
-            const picked = watch.pickAgain.includes(pull.number);
-            return (
-              <li key={pull.number}>
-                <span className="run-state skipped">Already ran</span>
-                <button className="link-button" onClick={() => void openUrl(pull.url)} type="button">#{pull.number}</button>
-                <span className="check-title">{pull.title}</span>
-                <small>{pull.startedBy === "watch" ? "by a watch" : "by you"} {relativeDate(pull.finishedAt)}</small>
-                <button className="link-button" onClick={() => void pickAgain(pull.number, !picked)} type="button">
-                  {picked ? "Don't pick again" : "Pick again next check"}
-                </button>
-              </li>
-            );
-          })}
+          {check.alreadyRan.map((pull) => (
+            <li key={pull.number}>
+              <span className="run-state skipped">Already ran</span>
+              <button className="link-button" onClick={() => void openUrl(pull.url)} type="button">#{pull.number}</button>
+              <span className="check-title">{pull.title}</span>
+              <small>{pull.startedBy === "watch" ? "by a watch" : "by you"} {relativeDate(pull.finishedAt)}</small>
+              {pickAgainButton(pull.number, "Pick again next check")}
+            </li>
+          ))}
         </ul>
       )}
       {check.notStarted.length > 0 && (

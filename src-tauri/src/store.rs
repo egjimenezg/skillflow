@@ -12,12 +12,12 @@ use std::sync::Mutex;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-/// The format version Skillflow writes. A file from a newer version is refused
+/// What every stored file has: its format version. Each file has its own,
+/// raised when its format changes. A file from a newer version is refused
 /// rather than read with fields this version would drop.
-pub const VERSION: u32 = 1;
-
-/// What every stored file has: its format version.
 pub trait Versioned {
+    /// The version this build writes.
+    const CURRENT: u32;
     fn version(&self) -> u32;
     fn set_version(&mut self, version: u32);
 }
@@ -62,7 +62,7 @@ impl<T: Clone + Default + Serialize + DeserializeOwned + Versioned> JsonFile<T> 
             .map_err(|_| format!("{} is unavailable.", self.path.display()))?;
         let mut changed = contents.clone();
         let result = change(&mut changed)?;
-        changed.set_version(VERSION);
+        changed.set_version(T::CURRENT);
         write(&self.path, &changed)?;
         *contents = changed;
         Ok(result)
@@ -81,7 +81,7 @@ fn read<T: Default + DeserializeOwned + Versioned>(path: &Path) -> Result<T, Str
             path.display()
         )
     })?;
-    if contents.version() > VERSION {
+    if contents.version() > T::CURRENT {
         return Err(format!(
             "{} was written by a newer version of Skillflow. Update Skillflow to use it.",
             path.display()

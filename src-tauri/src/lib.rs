@@ -152,6 +152,28 @@ async fn list_pull_requests(
     Ok(pull_requests)
 }
 
+/// One pull request, in the same shape as `list_pull_requests` gives it, such
+/// as one a review watch ran on, so its workspace can open.
+#[tauri::command]
+async fn read_pull_request(
+    account_id: u64,
+    repository: String,
+    number: u64,
+    accounts: State<'_, Accounts>,
+) -> Result<Value, String> {
+    if !valid_repository(&repository) {
+        return Err("This pull request's repository name is invalid.".into());
+    }
+    let access = accounts.access(account_id)?;
+    let mut pull_request = github::get(&access, &format!("repos/{repository}/pulls/{number}"))
+        .await
+        .map_err(|error| format!("Couldn't read {repository}#{number}: {error}"))?;
+    if let Some(object) = pull_request.as_object_mut() {
+        object.insert("repository_full_name".into(), Value::String(repository));
+    }
+    Ok(pull_request)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -178,6 +200,7 @@ pub fn run() {
             restore_github_accounts,
             read_skill_inventory,
             list_pull_requests,
+            read_pull_request,
             runs::start_workflow_run,
             runs::cancel_workflow_run,
             runs::start_finding_application,

@@ -23,6 +23,35 @@ export type WorkflowRunsAction =
     receivedAt: string;
   };
 
+/** A run about to start, with every step waiting. */
+export function newRun({ id, pullRequestKey, steps, startedByWatch = null }: {
+  id: string;
+  pullRequestKey: PullRequestKey;
+  steps: Pick<RunStep, "nodeId" | "skillName" | "kind">[];
+  startedByWatch?: WorkflowRun["startedByWatch"];
+}): WorkflowRun {
+  return {
+    id,
+    pullRequestKey,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    statusMessage: "Starting…",
+    worktreePath: null,
+    headSha: null,
+    error: null,
+    steps: steps.map(({ nodeId, skillName, kind }) => ({
+      nodeId, skillName, kind, status: "waiting", summary: null, sessionId: null, activity: [], costUsd: null,
+      startedAt: null, finishedAt: null,
+    })),
+    findings: [],
+    reviews: {},
+    application: null,
+    lastPush: null,
+    publishedIn: {},
+    startedByWatch,
+  };
+}
+
 /** How many activity lines each step keeps for display. */
 export const ACTIVITY_LIMIT = 40;
 
@@ -56,7 +85,7 @@ export function applyRunEvent(run: WorkflowRun, event: RunEvent, receivedAt: str
     case "checkoutReady":
       return { ...run, worktreePath: event.worktreePath, headSha: event.headSha };
     case "stepStarted":
-      return { ...run, steps: updateStep(run.steps, event.nodeId, (step) => ({ ...step, status: "running" })) };
+      return { ...run, steps: updateStep(run.steps, event.nodeId, (step) => ({ ...step, status: "running", startedAt: receivedAt })) };
     case "stepSession":
       return { ...run, steps: updateStep(run.steps, event.nodeId, (step) => ({ ...step, sessionId: event.sessionId })) };
     case "stepActivity":
@@ -75,6 +104,7 @@ export function applyRunEvent(run: WorkflowRun, event: RunEvent, receivedAt: str
           status: event.status,
           summary: event.summary,
           costUsd: event.costUsd,
+          finishedAt: receivedAt,
         })),
         findings: [...run.findings, ...event.findings],
         reviews: {

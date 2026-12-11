@@ -25,6 +25,9 @@ export type RunStep = {
   /** The most recent things the step did, oldest first. */
   activity: string[];
   costUsd: number | null;
+  /** When the screen heard the step start and finish; `null` until then. */
+  startedAt: string | null;
+  finishedAt: string | null;
 };
 
 export type FindingDecision = "pending" | "accepted" | "rejected";

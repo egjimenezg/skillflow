@@ -7,10 +7,11 @@ import type { CanvasPosition, PullRequestKey, SkillKind, Workflow } from "../typ
 import type { WorkflowChange } from "../model/workflowsReducer";
 import { useWorkflowsContext } from "./useWorkflowsContext";
 
-/** One pull request's workflow and the edits that can be made to it. */
+/** One pull request's workflow, the template it was copied from, and the edits that can be made to it. */
 export function useWorkflow(pullRequestKey: PullRequestKey) {
-  const { workflows, change } = useWorkflowsContext();
+  const { workflows, change, templateOrigins, rememberTemplate } = useWorkflowsContext();
   const workflow: Workflow = workflows[pullRequestKey] ?? emptyWorkflow;
+  const templateId = templateOrigins[pullRequestKey] ?? null;
 
   const actions = useMemo(() => {
     const apply = (workflowChange: WorkflowChange) => change(pullRequestKey, workflowChange);
@@ -26,12 +27,17 @@ export function useWorkflow(pullRequestKey: PullRequestKey) {
       moveInSequence: (nodeId: string, direction: SequenceDirection) => apply({ type: "moveInSequence", nodeId, direction }),
       setNodeKind: (nodeId: string, kind: SkillKind) => apply({ type: "setNodeKind", nodeId, kind }),
       tidyLayout: () => apply({ type: "tidyLayout" }),
-      /** Replaces the graph with a copy of `workflow`, such as a template's. */
-      replaceWith: (workflow: Workflow) => apply({ type: "replace", workflow: structuredClone(workflow) }),
+      /** Replaces the graph with a copy of a template's, and remembers the template. */
+      copyTemplate: (workflow: Workflow, templateId: string) => {
+        apply({ type: "replace", workflow: structuredClone(workflow) });
+        rememberTemplate(pullRequestKey, templateId);
+      },
+      /** Remembers the template this workflow was saved as, so it can be updated from here. */
+      rememberTemplate: (templateId: string | null) => rememberTemplate(pullRequestKey, templateId),
     };
-  }, [change, pullRequestKey]);
+  }, [change, pullRequestKey, rememberTemplate]);
 
-  return { workflow, ...actions };
+  return { workflow, templateId, ...actions };
 }
 
-export type WorkflowActions = Omit<ReturnType<typeof useWorkflow>, "workflow">;
+export type WorkflowActions = Omit<ReturnType<typeof useWorkflow>, "workflow" | "templateId">;
