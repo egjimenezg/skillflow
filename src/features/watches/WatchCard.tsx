@@ -35,6 +35,7 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
 }) {
   const [error, setError] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [showingFlow, setShowingFlow] = useState(false);
   const [latest, ...earlier] = watch.checks;
 
   async function act(action: () => Promise<void>, fallback: string) {
@@ -102,9 +103,10 @@ export function WatchCard({ watch, accountConnected, slots, onEdit, onOpen, ref 
         </p>
       )}
 
-      <details className="watch-flow-details">
+      {/* React Flow measures its nodes when it mounts, and a closed section has no size, so it mounts on open. */}
+      <details className="watch-flow-details" onToggle={(event) => setShowingFlow(event.currentTarget.open)}>
         <summary>How this watch treats a pull request{eligibleSummary(latest)}</summary>
-        <WatchFlow watch={watch} />
+        {showingFlow && <WatchFlow watch={watch} />}
       </details>
 
       {latest && <CheckDetails check={latest} onError={setError} onOpen={open} slots={slots} watch={watch} />}
