@@ -62,7 +62,12 @@ export function WatchRunRow({ started, repository, accountId, slots, onOpen }: {
         {started.reviewSince && (
           <span className="retry-badge" title={`Its review skills looked only at the changes since ${started.reviewSince.slice(0, 7)}.`}>New commits only</span>
         )}
-        <RunStatus progress={progress} slots={slots} onTriage={() => onOpen(target, "findings")} />
+        <RunStatus
+          onAnswer={() => onOpen(target, "workflow")}
+          onTriage={() => onOpen(target, "findings")}
+          progress={progress}
+          slots={slots}
+        />
         <button className="select-all-button with-icon small" onClick={() => void openUrl(started.url)} title="Open on GitHub" type="button">
           <ExternalLinkIcon />GitHub
         </button>
@@ -84,7 +89,12 @@ export function WatchRunRow({ started, repository, accountId, slots, onOpen }: {
   );
 }
 
-function RunStatus({ progress, slots, onTriage }: { progress: WatchRunProgress; slots: SlotsInUse | null; onTriage: () => void }) {
+function RunStatus({ progress, slots, onTriage, onAnswer }: {
+  progress: WatchRunProgress;
+  slots: SlotsInUse | null;
+  onTriage: () => void;
+  onAnswer: () => void;
+}) {
   switch (progress.state) {
     case "queued":
       return (
@@ -97,6 +107,15 @@ function RunStatus({ progress, slots, onTriage }: { progress: WatchRunProgress; 
         <span className="run-state running">
           <span className="spinner dark" />
           {progress.current ? `Step ${progress.current.number} of ${progress.current.total}: ${progress.current.step.skillName}` : "Running"}
+        </span>
+      );
+    case "needsInput":
+      return (
+        <span className="run-result">
+          <span className="run-state needs-input" title="It gave up its slot to other runs until you answer.">
+            {progress.asking ? `${progress.asking.skillName} asks you something` : "Waiting for your answer"}
+          </span>
+          <button className="link-button" onClick={onAnswer} type="button">Answer →</button>
         </span>
       );
     case "succeeded":
@@ -118,6 +137,7 @@ function RunStatus({ progress, slots, onTriage }: { progress: WatchRunProgress; 
 const stepMarks: Record<RunStep["status"], string> = {
   waiting: "○",
   running: "◐",
+  needsInput: "?",
   succeeded: "✓",
   failed: "✕",
   cancelled: "–",
@@ -134,6 +154,9 @@ function StepLine({ step, now }: { step: RunStep; now: number }) {
       break;
     case "running":
       detail = startedAt === null ? "running" : `running ${formatDuration(now - startedAt)}`;
+      break;
+    case "needsInput":
+      detail = "waiting for your answer";
       break;
     case "skipped":
       detail = "didn't run";

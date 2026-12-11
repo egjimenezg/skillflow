@@ -64,11 +64,13 @@ describe("watchedPullRequests", () => {
 });
 
 describe("slotUsage", () => {
-  it("counts running and queued watch runs across every watch and check", () => {
-    const first = watch("a", [check({ started: [started(1, "x", "running"), started(2, null, "queued"), started(3, "x")] })]);
+  it("counts running, queued and asking watch runs across every watch and check", () => {
+    const first = watch("a", [check({
+      started: [started(1, "x", "running"), started(2, null, "queued"), started(3, "x"), started(6, "x", "needsInput")],
+    })]);
     const second = watch("b", [check({ started: [started(4, null, "queued")] }), check({ started: [started(5, "x", "running")] })]);
 
-    expect(slotUsage([first, second])).toEqual({ running: 2, waiting: 2 });
+    expect(slotUsage([first, second])).toEqual({ running: 2, waiting: 2, asking: 1 });
   });
 });
 

@@ -53,19 +53,24 @@ function alreadyRanSummary(check: WatchCheck) {
   return `${check.alreadyRan.length} already ran${changed ? ` (${changed} with new commits)` : ""}`;
 }
 
-/** How many watch runs are running and how many wait for a slot, across every watch. */
+/**
+ * How many watch runs are running, how many wait for a slot, and how many
+ * wait for the user's answer (which hold no slot), across every watch.
+ */
 export function slotUsage(watches: Watch[]) {
   let running = 0;
   let waiting = 0;
+  let asking = 0;
   for (const watch of watches) {
     for (const check of watch.checks) {
       for (const run of check.started) {
         if (run.state === "running") running += 1;
         if (run.state === "queued") waiting += 1;
+        if (run.state === "needsInput") asking += 1;
       }
     }
   }
-  return { running, waiting };
+  return { running, waiting, asking };
 }
 
 /**

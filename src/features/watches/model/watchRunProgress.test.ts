@@ -36,6 +36,18 @@ describe("watchRunProgress", () => {
       .toEqual({ state: "running", step: "code-review", number: 2, total: 2, noDetails: null });
   });
 
+  it("shows a run waiting for an answer as soon as its step asks, and running again once answered", () => {
+    const asked = { questions: [{ question: "Which release?", header: null, options: [], multiSelect: false }], message: "" };
+    const asking = liveRun("r1", (run) => ({ ...run, steps: [{ ...run.steps[0], status: "needsInput", asked }, run.steps[1]] }));
+    const answered = liveRun("r1", (run) => ({ ...run, steps: [{ ...run.steps[0], status: "running" }, run.steps[1]] }));
+
+    const waiting = watchRunProgress(started(), "octo/app", { [key]: asking });
+    const resumed = watchRunProgress(started({ state: "needsInput" }), "octo/app", { [key]: answered });
+
+    expect([waiting.state, waiting.asking?.skillName, resumed.state, resumed.asking])
+      .toEqual(["needsInput", "format", "running", null]);
+  });
+
   it("counts findings once the run finishes, before Rust's saved state catches up", () => {
     const run = liveRun("r1", (run) => ({
       ...run,

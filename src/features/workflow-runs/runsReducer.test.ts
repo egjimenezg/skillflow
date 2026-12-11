@@ -27,7 +27,7 @@ const receivedAt = "2026-12-02T10:01:00Z";
 function step(nodeId: string, overrides: Partial<RunStep> = {}): RunStep {
   return {
     nodeId, skillName: nodeId, kind: "review", status: "waiting",
-    summary: null, sessionId: null, activity: [], costUsd: null, startedAt: null, finishedAt: null, ...overrides,
+    summary: null, sessionId: null, activity: [], costUsd: null, asked: null, startedAt: null, finishedAt: null, ...overrides,
   };
 }
 

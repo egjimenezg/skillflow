@@ -3,15 +3,26 @@
  * found. A run is kept separate from the workflow definition: it snapshots the
  * steps it ran, so editing the graph afterwards leaves its findings intact.
  */
-import type { Finding, FindingResult, PushedCommit, StepOutcome } from "../../lib/tauri/types";
+import type { Finding, FindingResult, PushedCommit, StepOutcome, StepQuestion } from "../../lib/tauri/types";
 import type { PullRequestKey, SkillKind } from "../workflows/types";
 
 export type {
-  ApplicationEvent, CodeExcerpt, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, SuggestedChange, TraceStep,
+  ApplicationEvent, CodeExcerpt, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, StepQuestion, SuggestedChange,
+  TraceStep,
 } from "../../lib/tauri/types";
 
-/** `skipped`: a step after a failed or cancelled one, which never started. */
-export type StepStatus = "waiting" | "running" | "succeeded" | "failed" | "cancelled" | "skipped";
+/**
+ * `needsInput`: the step asked the user something and waits for the answer.
+ * `skipped`: a step after a failed or cancelled one, which never started.
+ */
+export type StepStatus = "waiting" | "running" | "needsInput" | "succeeded" | "failed" | "cancelled" | "skipped";
+
+/** What a step asked, while it waits for the answer. */
+export type PendingQuestions = {
+  questions: StepQuestion[];
+  /** What the step said when it asked. */
+  message: string;
+};
 
 export type RunStep = {
   nodeId: string;
@@ -25,6 +36,8 @@ export type RunStep = {
   /** The most recent things the step did, oldest first. */
   activity: string[];
   costUsd: number | null;
+  /** What the step asked, while its status is `needsInput`. */
+  asked: PendingQuestions | null;
   /** When the screen heard the step start and finish; `null` until then. */
   startedAt: string | null;
   finishedAt: string | null;

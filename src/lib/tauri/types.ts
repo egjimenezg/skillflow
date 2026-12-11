@@ -153,6 +153,15 @@ export type RunRequest = {
 export type StepOutcome = "succeeded" | "failed" | "cancelled";
 
 /** Mirrors `RunEvent` in `src-tauri/src/runs.rs`; `runFinished` is always last. */
+/** One question a step asked (`runs::questions::StepQuestion`). */
+export type StepQuestion = {
+  question: string;
+  /** A short label for it, such as "Scope". */
+  header: string | null;
+  options: { label: string; description: string | null }[];
+  multiSelect: boolean;
+};
+
 export type RunEvent =
   | { type: "runStatus"; message: string }
   | { type: "checkoutReady"; worktreePath: string; headSha: string }
@@ -160,6 +169,10 @@ export type RunEvent =
   | { type: "stepSession"; nodeId: string; sessionId: string }
   | { type: "stepActivity"; nodeId: string; text: string }
   | { type: "stepFinished"; nodeId: string; status: StepOutcome; summary: string; findings: Finding[]; costUsd: number | null }
+  /** The step asked the user something; the run waits for `answerStep` or a cancel. `costUsd` is the step's cost so far. */
+  | { type: "stepNeedsInput"; nodeId: string; questions: StepQuestion[]; message: string; costUsd: number | null }
+  /** The user answered, and the step goes on in the same session. */
+  | { type: "stepResumed"; nodeId: string }
   | { type: "runFinished"; error: string | null };
 
 /** What `start_finding_application` applies: accepted findings, in the run's checkout. */
@@ -322,7 +335,8 @@ export type NeedsAttention = {
 
 export type CheckTrigger = "scheduled" | "catchUp" | "manual";
 
-export type WatchRunState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+/** `needsInput`: a step asked the user something, and the run gave up its slot until they answer. */
+export type WatchRunState = "queued" | "running" | "needsInput" | "succeeded" | "failed" | "cancelled";
 
 /** A pull request the next check runs again although it already finished a workflow (`watches::PickAgain`). */
 export type PickAgain = {

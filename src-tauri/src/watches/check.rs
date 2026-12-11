@@ -3,6 +3,7 @@
 //! limit. Every step is written to the watch's history as it happens, and a
 //! failure is kept there exactly as it was reported.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use chrono::Utc;
@@ -62,7 +63,11 @@ pub struct RunSlots {
     freed: Notify,
 }
 
-pub struct SlotGuard<'a>(&'a RunSlots);
+pub struct SlotGuard<'a> {
+    slots: &'a RunSlots,
+    /// Given up while the run waits for the user's answer.
+    paused: AtomicBool,
+}
 
 impl RunSlots {
     /// Waits until fewer than `limit()` watch runs are going, then takes a slot.
@@ -74,7 +79,7 @@ impl RunSlots {
                 let mut running = self.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 if *running < limit() {
                     *running += 1;
-                    return SlotGuard(self);
+                    return SlotGuard { slots: self, paused: AtomicBool::new(false) };
                 }
             }
             freed.await;
@@ -86,12 +91,39 @@ impl RunSlots {
     }
 }
 
-impl Drop for SlotGuard<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut running) = self.0.running.lock() {
+impl SlotGuard<'_> {
+    /// Lets another run have the slot while this one waits for the user.
+    pub fn pause(&self) {
+        if !self.paused.swap(true, Ordering::SeqCst) {
+            self.slots.release();
+        }
+    }
+
+    /// Takes the slot back once the user answered, without waiting for one
+    /// to be free: the user is waiting for this run, so it may briefly go
+    /// over the limit.
+    pub fn resume(&self) {
+        if self.paused.swap(false, Ordering::SeqCst) {
+            let mut running = self.slots.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *running += 1;
+        }
+    }
+}
+
+impl RunSlots {
+    fn release(&self) {
+        if let Ok(mut running) = self.running.lock() {
             *running = running.saturating_sub(1);
         }
-        self.0.freed.notify_waiters();
+        self.freed.notify_waiters();
+    }
+}
+
+impl Drop for SlotGuard<'_> {
+    fn drop(&mut self) {
+        if !*self.paused.get_mut() {
+            self.slots.release();
+        }
     }
 }
 
@@ -124,7 +156,17 @@ pub fn start(app: &AppHandle, watch_id: &str, trigger: Trigger) -> Result<(), St
         let runtime = app.state::<WatchRuntime>();
         let mut checking = runtime.checking.lock().map_err(|_| "The watch registry is unavailable.".to_string())?;
         if !checking.insert(watch.id.clone()) {
-            return Err("This watch is still busy with its previous check. Wait for its runs to finish.".into());
+            let waiting_for_answer = watch
+                .checks
+                .iter()
+                .filter(|check| check.finished_at.is_none())
+                .flat_map(|check| &check.started)
+                .any(|run| run.state == RunState::NeedsInput);
+            return Err(if waiting_for_answer {
+                "This watch is still busy with its previous check: one of its runs is waiting for your answer.".into()
+            } else {
+                "This watch is still busy with its previous check. Wait for its runs to finish.".into()
+            });
         }
     }
     let guard = Checking { app: app.clone(), watch_id: watch.id.clone() };
@@ -363,7 +405,7 @@ impl BatchRun {
         let app = &self.app;
         let runtime = app.state::<WatchRuntime>();
         let limit = || app.state::<WatchesFile>().read().map(|stored| stored.max_parallel_runs).unwrap_or(1);
-        let _slot = runtime.slots.acquire(limit).await;
+        let slot = runtime.slots.acquire(limit).await;
 
         let request = RunRequest {
             run_id: run_id.clone(),
@@ -406,6 +448,17 @@ impl BatchRun {
             },
         );
         let send = |event: RunEvent| {
+            match &event {
+                RunEvent::StepNeedsInput { .. } => {
+                    slot.pause();
+                    self.update_run(&run_id, RunState::NeedsInput, None);
+                }
+                RunEvent::StepResumed { .. } => {
+                    slot.resume();
+                    self.update_run(&run_id, RunState::Running, None);
+                }
+                _ => {}
+            }
             let _ = app.emit(RUN_EVENT, WatchRunEvent { run_id: run_id.clone(), pull_request: pull_request.clone(), event });
         };
         let (outcome, error) = runs::execute(app, &request, &data_dir, cancel, StartedBy::Watch, &send).await;
@@ -424,7 +477,7 @@ impl BatchRun {
     fn update_run(&self, run_id: &str, state: RunState, error: Option<String>) {
         update_check(&self.app, &self.watch.id, &self.check_id, |check| {
             if let Some(run) = check.started.iter_mut().find(|run| run.run_id == run_id) {
-                if state == RunState::Running {
+                if state == RunState::Running && run.started_at.is_none() {
                     run.started_at = Some(Utc::now());
                 }
                 run.state = state;

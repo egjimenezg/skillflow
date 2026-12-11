@@ -51,3 +51,24 @@ fn a_raised_limit_lets_waiting_runs_start() {
 
     assert!(second_started);
 }
+
+#[test]
+fn a_run_waiting_for_an_answer_lets_another_have_its_slot_and_takes_it_back() {
+    let slots = RunSlots::default();
+    let running = || *slots.running.lock().unwrap();
+
+    let counts = tauri::async_runtime::block_on(async {
+        let waiting_run = slots.acquire(|| 1).await;
+        waiting_run.pause();
+        waiting_run.pause();
+        let paused = running();
+        let other_run = slots.acquire(|| 1).await;
+        waiting_run.resume();
+        let resumed = running();
+        drop(other_run);
+        drop(waiting_run);
+        (paused, resumed, running())
+    });
+
+    assert_eq!(counts, (0, 2, 0));
+}

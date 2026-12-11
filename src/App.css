@@ -588,3 +588,17 @@ input::placeholder { color: #a9abb0; }
 .step-input { background: #fff; border: 1px solid #dededa; border-radius: 6px; color: #3b3d42; display: block; font-family: inherit; font-size: 10.5px; margin-top: 5px; padding: 5px 8px; resize: vertical; width: 100%; }
 .step-info .step-input { max-width: 340px; }
 .skill-node-input { color: #6b6e73; display: block; font-style: italic; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A step waiting for the user's answer */
+.step-questions { background: #fffaf0; border: 1px solid #f0d9a8; border-radius: 10px; margin: 0 0 14px; padding: 14px 16px; }
+.step-questions h3 { font-size: 14px; margin: 2px 0 6px; }
+.step-question { border: 0; margin: 12px 0 0; padding: 0; }
+.step-question legend { color: #2b2d31; font-size: 12px; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.question-header { background: #f3e6c8; border-radius: 4px; color: #6b5318; font-size: 10px; font-weight: 600; margin-right: 6px; padding: 1px 6px; text-transform: uppercase; }
+.question-option { align-items: flex-start; cursor: pointer; display: flex; gap: 8px; margin: 4px 0; }
+.question-option span { display: flex; flex-direction: column; font-size: 12px; }
+.question-option small { color: #6b6e73; font-size: 11px; }
+.step-questions .load-button { margin-top: 12px; }
+.run-state.needs-input { color: #8a6412; font-weight: 600; }
+.watch-run.needsInput { background: #fffaf0; }
+.skill-node.status-needsInput { border-color: #e0b24f; box-shadow: 0 0 0 2px #f6e2b4; }

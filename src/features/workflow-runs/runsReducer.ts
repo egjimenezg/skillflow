@@ -40,7 +40,7 @@ export function newRun({ id, pullRequestKey, steps, startedByWatch = null }: {
     headSha: null,
     error: null,
     steps: steps.map(({ nodeId, skillName, kind }) => ({
-      nodeId, skillName, kind, status: "waiting", summary: null, sessionId: null, activity: [], costUsd: null,
+      nodeId, skillName, kind, status: "waiting", summary: null, sessionId: null, activity: [], costUsd: null, asked: null,
       startedAt: null, finishedAt: null,
     })),
     findings: [],
@@ -96,11 +96,24 @@ export function applyRunEvent(run: WorkflowRun, event: RunEvent, receivedAt: str
           activity: [...step.activity, event.text].slice(-ACTIVITY_LIMIT),
         })),
       };
+    case "stepNeedsInput":
+      return {
+        ...run,
+        steps: updateStep(run.steps, event.nodeId, (step) => ({
+          ...step,
+          status: "needsInput",
+          asked: { questions: event.questions, message: event.message },
+          costUsd: event.costUsd,
+        })),
+      };
+    case "stepResumed":
+      return { ...run, steps: updateStep(run.steps, event.nodeId, (step) => ({ ...step, status: "running", asked: null })) };
     case "stepFinished":
       return {
         ...run,
         steps: updateStep(run.steps, event.nodeId, (step) => ({
           ...step,
+          asked: null,
           status: event.status,
           summary: event.summary,
           costUsd: event.costUsd,
@@ -120,7 +133,9 @@ export function applyRunEvent(run: WorkflowRun, event: RunEvent, receivedAt: str
         error: event.error,
         // Anything the run never reached is shown as skipped, not still waiting.
         steps: run.steps.map((step) =>
-          step.status === "waiting" || step.status === "running" ? { ...step, status: "skipped" } : step),
+          step.status === "waiting" || step.status === "running" || step.status === "needsInput"
+            ? { ...step, status: "skipped", asked: null }
+            : step),
       };
   }
 }

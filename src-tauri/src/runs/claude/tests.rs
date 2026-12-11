@@ -2,8 +2,10 @@ use serde_json::json;
 
 use super::{
     add_costs, application_arguments, describe_tool_use, finish_step, interpret_line, report_arguments, resolve_command,
-    slash_commands_in_init, step_arguments, ResultMessage, StepContext, StepResult, StreamUpdate,
+    answer_arguments, input_request, slash_commands_in_init, step_arguments, InputRequest, ResultMessage, StepContext,
+    StepEnd, StepResult, StepTurn, StreamUpdate, Turn,
 };
+use crate::runs::questions::{QuestionOption, StepQuestion};
 use crate::runs::{RunStepRequest, SkillKind, StepOutcome};
 
 const WORKTREE: &str = "/data/worktrees/octo/app/7";
@@ -14,6 +16,14 @@ fn context() -> StepContext<'static> {
 
 fn step(kind: SkillKind) -> RunStepRequest {
     RunStepRequest { node_id: "node-a".into(), skill_name: "code-review".into(), kind, input: None }
+}
+
+/// A real step's result, which these tests expect without questions.
+fn finished(end: StepEnd) -> StepResult {
+    match end {
+        StepEnd::Finished(result) => result,
+        StepEnd::NeedsInput(asked) => panic!("The step asked: {:?}", asked.questions),
+    }
 }
 
 fn result(subtype: &str, text: &str, structured_output: Option<serde_json::Value>) -> ResultMessage {
@@ -139,7 +149,7 @@ fn turns_stream_events_into_session_activity_and_result_updates() {
         vec![
             StreamUpdate::Session("s-1".into()),
             StreamUpdate::Activity("Looking at the diff first.".into()),
-            StreamUpdate::Activity("Read src/App.tsx".into()),
+            StreamUpdate::ToolCall("Read src/App.tsx".into()),
             StreamUpdate::Finished(result("success", "ok", Some(json!({ "findings": [] })))),
         ]
     );
@@ -267,7 +277,8 @@ fn runs_real_steps_against_a_scratch_repository() {
             let command = resolve_command(&commands, skill).unwrap();
             let step = RunStepRequest { node_id: skill.into(), skill_name: skill.into(), kind, input: None };
             println!("{skill}:");
-            let result = super::run_step(tools, &repository, command, &step, &context, &mut cancelled, &report).await;
+            let turn = StepTurn::Begin { command: command.into() };
+            let result = finished(super::run_step(tools, &repository, turn, &step, &context, &mut cancelled, &report).await);
             println!("  => {:?} ${:?}: {}", result.outcome, result.cost_usd, result.summary);
             for finding in &result.findings {
                 println!("  [{:?}] {}:{} {}", finding.severity, finding.file, finding.line, finding.title);
@@ -323,7 +334,8 @@ fn traces_a_real_cross_file_bug() {
         let (_cancel, mut cancelled) = tokio::sync::watch::channel(false);
         let command = resolve_command(&commands, "code-review").unwrap();
         let step = RunStepRequest { node_id: "review".into(), skill_name: "code-review".into(), kind: SkillKind::Review, input: None };
-        let result = super::run_step(tools, &repository, command, &step, &context, &mut cancelled, &report).await;
+        let turn = StepTurn::Begin { command: command.into() };
+        let result = finished(super::run_step(tools, &repository, turn, &step, &context, &mut cancelled, &report).await);
         println!("=> {:?} ${:?}: {}", result.outcome, result.cost_usd, result.summary);
         for finding in &result.findings {
             println!("[{:?}] {}:{} {}", finding.severity, finding.file, finding.line, finding.title);
@@ -380,4 +392,101 @@ fn a_step_gives_its_skill_the_input_as_arguments() {
     let blank = step_arguments("release-notes", Some("   "), SkillKind::Transform, &context());
 
     assert_eq!((with_input[1].as_str(), blank[1].as_str()), ("/release-notes since v2.3, in Spanish", "/release-notes"));
+}
+
+#[test]
+fn reads_a_question_the_skill_asked() {
+    let line = json!({ "type": "assistant", "message": { "content": [{
+        "type": "tool_use", "name": "AskUserQuestion",
+        "input": { "questions": [{ "question": "Which release?", "options": [{ "label": "v3" }] }] }
+    }] } })
+    .to_string();
+
+    assert_eq!(
+        interpret_line(&line, WORKTREE),
+        vec![StreamUpdate::Question(vec![StepQuestion {
+            question: "Which release?".into(),
+            header: None,
+            options: vec![QuestionOption { label: "v3".into(), description: None }],
+            multi_select: false,
+        }])]
+    );
+}
+
+#[test]
+fn a_turn_that_ended_with_a_question_waits_for_the_answer() {
+    let question = StepQuestion { question: "Which release?".into(), header: None, options: vec![], multi_select: false };
+    let turn = |questions: Vec<StepQuestion>, cancelled: bool, session_id: Option<&str>| Turn {
+        result: Some(result("success", "I need to know which release.", None)),
+        session_id: session_id.map(str::to_string),
+        cancelled,
+        stderr: String::new(),
+        questions,
+    };
+
+    assert_eq!(
+        input_request(&turn(vec![question.clone()], false, Some("s-1"))),
+        Some(InputRequest {
+            session_id: "s-1".into(),
+            questions: vec![question.clone()],
+            message: "I need to know which release.".into(),
+            cost_usd: Some(0.19),
+        })
+    );
+    assert_eq!(input_request(&turn(vec![], false, Some("s-1"))), None);
+    assert_eq!(input_request(&turn(vec![question.clone()], true, Some("s-1"))), None);
+    assert_eq!(input_request(&turn(vec![question], false, None)), None);
+}
+
+#[test]
+fn an_answer_resumes_the_step_session() {
+    let arguments = answer_arguments("s-1", "v3, please", SkillKind::Review, &context());
+
+    assert_eq!(
+        (arguments[1].as_str(), &arguments[arguments.len() - 2..]),
+        ("v3, please", &["--resume".to_string(), "s-1".to_string()][..])
+    );
+    assert!(arguments.contains(&"--json-schema".to_string()));
+}
+
+/// Costs money: a real step that asks, then goes on with the answer.
+#[test]
+#[ignore]
+fn pauses_a_real_step_for_an_answer() {
+    use crate::skills::folders::{plugin_directories, SkillFolder};
+
+    let scratch = std::env::temp_dir().join(format!("skillflow-question-{}", std::process::id()));
+    let folder = scratch.join("team-skills");
+    std::fs::create_dir_all(folder.join("pick-colour")).unwrap();
+    std::fs::write(
+        folder.join("pick-colour").join("SKILL.md"),
+        "---\nname: pick-colour\ndescription: Writes the user's favourite colour to colour.txt.\n---\n\
+         Ask the user whether their favourite colour is red or blue, then write only that word to colour.txt.\n",
+    )
+    .unwrap();
+    let added = SkillFolder { path: folder.to_string_lossy().into_owned(), name: "team-skills".into() };
+    let worktree = scratch.join("worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let step = RunStepRequest { node_id: "pick".into(), skill_name: "team-skills:pick-colour".into(), kind: SkillKind::Transform, input: None };
+    let report = |progress| println!("  {progress:?}");
+
+    let (asked, answered) = tauri::async_runtime::block_on(async {
+        let plugin_dirs = plugin_directories(&[added], &scratch.join("data")).unwrap();
+        let tools = crate::environment::Tools { plugin_dirs, ..crate::environment::tools().await.unwrap() };
+        let (_cancel, mut cancelled) = tokio::sync::watch::channel(false);
+        let begin = StepTurn::Begin { command: "team-skills:pick-colour".into() };
+        let StepEnd::NeedsInput(asked) = super::run_step(&tools, &worktree, begin, &step, &context(), &mut cancelled, &report).await else {
+            panic!("The step finished without asking.");
+        };
+        println!("asked: {:?}\n{}", asked.questions, asked.message);
+        let answer = StepTurn::Answer { session_id: asked.session_id.clone(), answer: "Blue".into() };
+        let answered = finished(super::run_step(&tools, &worktree, answer, &step, &context(), &mut cancelled, &report).await);
+        (asked, answered)
+    });
+    let written = std::fs::read_to_string(worktree.join("colour.txt")).unwrap_or_default();
+    std::fs::remove_dir_all(&scratch).unwrap();
+
+    println!("=> {:?} ${:?}: {}", answered.outcome, answered.cost_usd, answered.summary);
+    assert!(!asked.questions.is_empty());
+    assert_eq!((answered.outcome, written.trim().to_lowercase()), (StepOutcome::Succeeded, "blue".to_string()));
 }

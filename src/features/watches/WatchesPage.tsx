@@ -23,7 +23,7 @@ export function WatchesPage({ accounts, onOpen, scheduleTemplateId = null }: {
   const slots = { inUse: usage.running, limit: maxParallelRuns ?? 0 };
 
   function showFirstRunning() {
-    const watch = watches.find((each) => each.checks.some((check) => check.started.some((run) => run.state === "running" || run.state === "queued")));
+    const watch = watches.find((each) => each.checks.some((check) => check.started.some((run) => run.state === "running" || run.state === "queued" || run.state === "needsInput")));
     if (watch) cards.current.get(watch.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   const [editing, setEditing] = useState<string | "new" | null>(scheduleTemplateId ? "new" : null);
@@ -45,10 +45,12 @@ export function WatchesPage({ accounts, onOpen, scheduleTemplateId = null }: {
       <div className="watches-toolbar">
         <div>
           <p>Checks only run while Skillflow is open. A check missed while it was closed runs once at the next launch.</p>
-          {(usage.running > 0 || usage.waiting > 0) && (
+          {(usage.running > 0 || usage.waiting > 0 || usage.asking > 0) && (
             <button className="link-button runs-now" onClick={showFirstRunning} type="button">
-              <span className="spinner dark" />
-              {usage.running} running{usage.waiting > 0 && ` · ${usage.waiting} waiting for a slot`}{maxParallelRuns !== null && ` (${maxParallelRuns} at once)`}
+              {usage.running > 0 && <span className="spinner dark" />}
+              {usage.running} running{usage.waiting > 0 && ` · ${usage.waiting} waiting for a slot`}
+              {usage.asking > 0 && ` · ${usage.asking} waiting for your answer`}
+              {maxParallelRuns !== null && ` (${maxParallelRuns} at once)`}
             </button>
           )}
         </div>

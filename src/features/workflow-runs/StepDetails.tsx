@@ -4,6 +4,7 @@ import type { RunStep, StepStatus } from "./types";
 const statusLabels: Record<StepStatus, string> = {
   waiting: "Waiting to run",
   running: "Running",
+  needsInput: "Waiting for your answer",
   succeeded: "Succeeded",
   failed: "Failed",
   cancelled: "Cancelled",

@@ -126,6 +126,9 @@ pub enum RunState {
     /// Waiting for one of the app's parallel run slots.
     Queued,
     Running,
+    /// A step asked the user something; the run has given up its slot until
+    /// they answer in the pull request's workspace. Since version 4.
+    NeedsInput,
     Succeeded,
     Failed,
     Cancelled,
@@ -209,7 +212,7 @@ pub struct Watches {
 /// daily schedules, or "Check now" only when they had no days. Version 3
 /// added the commits of pull requests that already ran, whether a check's
 /// template reviews, and second reviews of only the new commits (picks were
-/// only numbers before).
+/// only numbers before). Version 4 added runs waiting for the user's answer.
 fn default_parallel_runs() -> usize {
     DEFAULT_PARALLEL_RUNS
 }
@@ -221,7 +224,7 @@ impl Default for Watches {
 }
 
 impl Versioned for Watches {
-    const CURRENT: u32 = 3;
+    const CURRENT: u32 = 4;
     fn version(&self) -> u32 {
         self.version
     }
@@ -264,9 +267,13 @@ pub fn interrupt_unfinished(file: &WatchesFile, now: DateTime<Utc>) {
                 continue;
             }
             check.finished_at = Some(now);
-            for run in check.started.iter_mut().filter(|run| matches!(run.state, RunState::Queued | RunState::Running)) {
+            for run in check.started.iter_mut() {
+                run.error = match run.state {
+                    RunState::Queued | RunState::Running => Some("Skillflow closed before this run finished.".into()),
+                    RunState::NeedsInput => Some("Skillflow closed while this run was waiting for your answer.".into()),
+                    _ => continue,
+                };
                 run.state = RunState::Failed;
-                run.error = Some("Skillflow closed before this run finished.".into());
             }
         }
         Ok(())

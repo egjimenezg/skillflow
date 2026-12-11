@@ -7,6 +7,7 @@ import { skillKindLabels } from "./model/skillKind";
 const statusLabels: Record<StepStatus, string> = {
   waiting: "Waiting",
   running: "Running",
+  needsInput: "Asks you",
   succeeded: "Done",
   failed: "Failed",
   cancelled: "Cancelled",

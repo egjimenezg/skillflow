@@ -41,8 +41,13 @@ fn a_check_left_running_when_skillflow_closed_is_closed_at_the_next_launch() {
                 started_at,
                 finished_at: None,
                 error: None,
-                waiting_on_review: Some(3),
-                started: vec![run(1, RunState::Succeeded), run(2, RunState::Running), run(3, RunState::Queued)],
+                waiting_on_review: Some(4),
+                started: vec![
+                    run(1, RunState::Succeeded),
+                    run(2, RunState::Running),
+                    run(3, RunState::Queued),
+                    run(4, RunState::NeedsInput),
+                ],
                 already_ran: vec![],
                 not_started: vec![],
                 needs_attention: vec![],
@@ -66,6 +71,11 @@ fn a_check_left_running_when_skillflow_closed_is_closed_at_the_next_launch() {
                 run(1, RunState::Succeeded),
                 StartedRun { state: RunState::Failed, error: closed.clone(), ..run(2, RunState::Running) },
                 StartedRun { state: RunState::Failed, error: closed, ..run(3, RunState::Queued) },
+                StartedRun {
+                    state: RunState::Failed,
+                    error: Some("Skillflow closed while this run was waiting for your answer.".into()),
+                    ..run(4, RunState::NeedsInput)
+                },
             ]
         )
     );
@@ -110,7 +120,7 @@ fn reads_a_watches_file_from_before_schedule_kinds_and_saves_it_in_the_current_f
             1,
             (None, None, false),
             vec![super::PickAgain { number: 5, review_since: None }],
-            serde_json::json!(3),
+            serde_json::json!(4),
             serde_json::json!("daily"),
         )
     );

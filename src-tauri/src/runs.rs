@@ -22,6 +22,7 @@ mod excerpts;
 mod findings;
 pub mod history;
 mod publish;
+pub mod questions;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,7 +41,8 @@ use history::{CompletedRun, RunHistoryFile, StartedBy};
 use apply::{ApplicationEvent, ApplyRequest};
 use excerpts::{Excerpt, ExcerptRequest};
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
-use claude::{StepContext, StepProgress, StepResult};
+use claude::{StepContext, StepEnd, StepProgress, StepResult, StepTurn};
+use questions::{Answers, StepQuestion};
 use findings::Finding;
 
 pub const MAX_STEPS: usize = 20;
@@ -118,6 +120,11 @@ pub enum RunEvent {
     StepStarted { node_id: String },
     StepSession { node_id: String, session_id: String },
     StepActivity { node_id: String, text: String },
+    /// The step asked the user something; the run waits for `answer_step`
+    /// or a cancel. `cost_usd` is what the step has cost so far.
+    StepNeedsInput { node_id: String, questions: Vec<StepQuestion>, message: String, cost_usd: Option<f64> },
+    /// The user answered, and the step goes on in the same session.
+    StepResumed { node_id: String },
     StepFinished {
         node_id: String,
         status: StepOutcome,
@@ -211,7 +218,7 @@ pub async fn execute(
 ) -> (StepOutcome, Option<String>) {
     let cancelled = cancel.clone();
     let outcome = match skill_folder_plugins(app, data_dir) {
-        Ok(plugin_dirs) => run_workflow(request, data_dir, plugin_dirs, cancel, send).await,
+        Ok(plugin_dirs) => run_workflow(request, data_dir, plugin_dirs, &app.state::<Answers>(), cancel, send).await,
         Err(error) => Err(error),
     };
     app.state::<ActiveRuns>().finish(&request.run_id);
@@ -379,6 +386,19 @@ pub fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|error| format!("Could not find Skillflow's data folder: {error}"))
 }
 
+/// Hands the user's answer to a step that asked, so its run goes on.
+#[tauri::command]
+pub fn answer_step(run_id: String, node_id: String, answer: String, answers: State<'_, Answers>) -> Result<(), String> {
+    let answer = answer.trim().to_string();
+    if answer.is_empty() {
+        return Err("Write an answer first.".into());
+    }
+    valid_step_input("the step", &answer).map_err(|_| {
+        format!("An answer can be at most {MAX_STEP_INPUT_LENGTH} characters of plain text.")
+    })?;
+    answers.answer(&run_id, &node_id, answer)
+}
+
 /// Interrupts a run's current step, or a finding application. Either still
 /// ends with its final event (`runFinished` or `finished`).
 #[tauri::command]
@@ -397,6 +417,7 @@ async fn run_workflow(
     request: &RunRequest,
     data_dir: &Path,
     plugin_dirs: Vec<PathBuf>,
+    answers: &Answers,
     mut cancel: watch::Receiver<bool>,
     send: &(dyn Fn(RunEvent) + Sync),
 ) -> Result<String, String> {
@@ -459,7 +480,32 @@ async fn run_workflow(
                         StepProgress::Activity(text) => RunEvent::StepActivity { node_id: step.node_id.clone(), text },
                     })
                 };
-                claude::run_step(tools, &checkout.path, command, step, &context, &mut cancel, &report).await
+                let mut turn = StepTurn::Begin { command: command.to_string() };
+                // What the step cost in the turns before it asked.
+                let mut spent: Option<f64> = None;
+                loop {
+                    match claude::run_step(tools, &checkout.path, turn, step, &context, &mut cancel, &report).await {
+                        StepEnd::Finished(result) => break result.with_earlier_cost(spent),
+                        StepEnd::NeedsInput(asked) => {
+                            spent = claude::sum_costs(spent, asked.cost_usd);
+                            status(&format!("{} is waiting for your answer…", step.skill_name));
+                            send(RunEvent::StepNeedsInput {
+                                node_id: step.node_id.clone(),
+                                questions: asked.questions,
+                                message: asked.message,
+                                cost_usd: spent,
+                            });
+                            match answers.wait(&request.run_id, &step.node_id, &mut cancel).await {
+                                Ok(answer) => {
+                                    send(RunEvent::StepResumed { node_id: step.node_id.clone() });
+                                    status(&format!("Running {}…", step.skill_name));
+                                    turn = StepTurn::Answer { session_id: asked.session_id, answer };
+                                }
+                                Err(_) => break StepResult::cancelled(spent),
+                            }
+                        }
+                    }
+                }
             }
             None => StepResult::failed(
                 format!(

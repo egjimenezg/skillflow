@@ -5,6 +5,7 @@ import { ArrowLeftIcon, ExternalLinkIcon, PlayIcon, PullIcon } from "../../compo
 import { relativeDate } from "../../lib/date";
 import type { PullRequest } from "../../lib/tauri/types";
 import { FindingsReview } from "../workflow-runs/FindingsReview";
+import { StepQuestions } from "../workflow-runs/StepQuestions";
 import { totalCostUsd } from "../workflow-runs/runsReducer";
 import { formatCost } from "../workflow-runs/StepDetails";
 import type { RunStep, WorkflowRun } from "../workflow-runs/types";
@@ -94,6 +95,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "ski
         {run && <RunStatus run={run} running={running} />}
       </div>
       {run?.error && <p className="run-error" role="alert">{run.error}</p>}
+      {run && running && <StepQuestions run={run} />}
 
       {(tab === "skills" || tab === "workflow") && <WorkflowTemplates
         onSaved={workflowActions.rememberTemplate}
@@ -127,7 +129,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "ski
 }
 
 function RunStatus({ run, running }: { run: WorkflowRun; running: boolean }) {
-  const finishedSteps = run.steps.filter((step) => step.status !== "waiting" && step.status !== "running").length;
+  const finishedSteps = run.steps.filter((step) => !["waiting", "running", "needsInput"].includes(step.status)).length;
   const cost = totalCostUsd(run);
   const parts = running
     ? [run.statusMessage ?? "Running…", `${finishedSteps} of ${run.steps.length} done`]

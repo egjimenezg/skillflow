@@ -18,6 +18,15 @@ export async function startWorkflowRun(request: RunRequest, onEvent: (event: Run
 }
 
 /**
+ * Sends the user's answer to the step of a run that asked, which goes on in
+ * the same Claude Code session.
+ * @throws When the step stopped waiting, such as after a cancel, or the answer is empty or too long.
+ */
+export function answerStep(runId: string, nodeId: string, answer: string): Promise<void> {
+  return invoke("answer_step", { runId, nodeId, answer });
+}
+
+/**
  * Has Claude Code address accepted findings in the run's checkout. The edits
  * stay local. Resolves once it is under way; progress arrives through
  * `onEvent`, ending with a `finished` event. Rejects only when it can't start

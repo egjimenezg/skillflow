@@ -30,7 +30,7 @@ fn request(findings: Vec<FindingToApply>) -> ApplyRequest {
 }
 
 fn turn(result: Option<ResultMessage>, cancelled: bool) -> Turn {
-    Turn { result, session_id: Some("s-1".into()), cancelled, stderr: String::new() }
+    Turn { result, session_id: Some("s-1".into()), cancelled, stderr: String::new(), questions: Vec::new() }
 }
 
 fn succeeded_with(structured_output: serde_json::Value) -> Option<ResultMessage> {

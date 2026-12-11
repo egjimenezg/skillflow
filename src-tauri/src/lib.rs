@@ -254,6 +254,7 @@ pub fn run() {
         .manage(Accounts::default())
         .manage(Restoration::default())
         .manage(runs::ActiveRuns::default())
+        .manage(runs::questions::Answers::default())
         .manage(WatchRuntime::default())
         .setup(|app| {
             let data_dir = runs::data_dir(app.handle())?;
@@ -280,6 +281,7 @@ pub fn run() {
             read_pull_request,
             runs::start_workflow_run,
             runs::cancel_workflow_run,
+            runs::answer_step,
             runs::start_finding_application,
             runs::draft_findings_review,
             runs::publish_findings_review,

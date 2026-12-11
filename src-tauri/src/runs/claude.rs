@@ -17,6 +17,7 @@ use tokio::time::{sleep_until, Instant};
 
 use crate::environment::Tools;
 use super::findings::{from_structured_output, report_schema, Finding};
+use super::questions::{self, StepQuestion};
 use super::{RunStepRequest, SkillKind, StepOutcome};
 
 /// Each step's spending cap, enforced by Claude Code itself.
@@ -57,9 +58,26 @@ impl StepResult {
     pub fn failed(summary: impl Into<String>, cost_usd: Option<f64>) -> Self {
         StepResult { outcome: StepOutcome::Failed, summary: summary.into(), findings: Vec::new(), cost_usd }
     }
+
+    pub fn cancelled(cost_usd: Option<f64>) -> Self {
+        StepResult { outcome: StepOutcome::Cancelled, summary: "Cancelled.".into(), findings: Vec::new(), cost_usd }
+    }
+
+    /// Also charged with what the step's earlier turns cost, before it asked the user.
+    pub fn with_earlier_cost(self, earlier: Option<f64>) -> Self {
+        StepResult { cost_usd: sum_costs(earlier, self.cost_usd), ..self }
+    }
+}
+
+pub fn sum_costs(earlier: Option<f64>, later: Option<f64>) -> Option<f64> {
+    match (earlier, later) {
+        (Some(earlier), Some(later)) => Some(earlier + later),
+        (earlier, later) => earlier.or(later),
+    }
 }
 
 /// What a step reports while it runs.
+#[derive(Debug)]
 pub enum StepProgress {
     Session(String),
     Activity(String),
@@ -68,8 +86,36 @@ pub enum StepProgress {
 #[derive(Debug, PartialEq)]
 pub enum StreamUpdate {
     Session(String),
+    /// Something the step said.
     Activity(String),
+    /// A tool the step used, described for the activity list.
+    ToolCall(String),
+    /// The skill called `AskUserQuestion`, which a step can't show.
+    Question(Vec<StepQuestion>),
     Finished(ResultMessage),
+}
+
+/// How a step's next turn starts: with its skill, or, after it asked, with
+/// the user's answer in the same session.
+pub enum StepTurn {
+    Begin { command: String },
+    Answer { session_id: String, answer: String },
+}
+
+pub enum StepEnd {
+    Finished(StepResult),
+    /// The step asked the user something and ended its turn; answering
+    /// resumes `session_id`.
+    NeedsInput(InputRequest),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct InputRequest {
+    pub session_id: String,
+    pub questions: Vec<StepQuestion>,
+    /// What the step said when it asked, which may explain the questions.
+    pub message: String,
+    pub cost_usd: Option<f64>,
 }
 
 /// The `result` event that ends a `claude -p` turn.
@@ -140,6 +186,13 @@ pub fn step_arguments(command: &str, input: Option<&str>, kind: SkillKind, conte
     turn_arguments(&prompt, kind, context)
 }
 
+/// The user's answer, as the next turn of the step's session.
+pub fn answer_arguments(session_id: &str, answer: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
+    let mut arguments = turn_arguments(answer, kind, context);
+    arguments.extend(["--resume".into(), session_id.into()]);
+    arguments
+}
+
 /// A follow-up turn in a review step's session that asks for its findings
 /// through the structured output.
 pub fn report_arguments(session_id: &str, context: &StepContext) -> Vec<String> {
@@ -205,8 +258,14 @@ fn step_instructions(kind: SkillKind, context: &StepContext) -> String {
     let setting = format!(
         "Skillflow is running this skill unattended on GitHub pull request {}#{}. \
          The working directory is a checkout of the pull request's head commit, and the pull request's changes are \
-         `git diff origin/{}...HEAD`. Nobody can answer questions or approve actions during this run.",
-        context.repository, context.pull_number, context.base_ref
+         `git diff origin/{}...HEAD`. Nobody can approve actions during this run. \
+         If you can't go on without an answer from the user, don't look for a tool to ask with: stop, and end your reply \
+         with a {} block holding JSON like {{\"questions\": [{{\"question\": \"…\", \"header\": \"a short label\", \
+         \"options\": [{{\"label\": \"…\", \"description\": \"…\"}}], \"multiSelect\": false}}]}} \
+         (options are optional; the user can always write their own answer). \
+         Skillflow pauses the run, shows the user your questions, and sends their answers as your next message. \
+         Ask only what you can't find out or reasonably decide yourself.",
+        context.repository, context.pull_number, context.base_ref, questions::QUESTIONS_FENCE
     );
     let scope = match (kind, context.review_since) {
         (SkillKind::Review, Some(since)) => format!(
@@ -278,7 +337,13 @@ fn describe_block(block: &Value, worktree: &str) -> Option<StreamUpdate> {
         "tool_use" => {
             let name = block.get("name")?.as_str()?;
             let input = block.get("input").unwrap_or(&Value::Null);
-            Some(StreamUpdate::Activity(describe_tool_use(name, input, worktree)))
+            if name == "AskUserQuestion" {
+                let asked = questions::from_tool_input(input);
+                if !asked.is_empty() {
+                    return Some(StreamUpdate::Question(asked));
+                }
+            }
+            Some(StreamUpdate::ToolCall(describe_tool_use(name, input, worktree)))
         }
         "text" => {
             let first_line = block.get("text")?.as_str()?.lines().find(|line| !line.trim().is_empty())?;
@@ -324,7 +389,7 @@ pub fn finish_step(
 ) -> StepResult {
     let cost_usd = result.as_ref().and_then(|result| result.cost_usd);
     if cancelled {
-        return StepResult { outcome: StepOutcome::Cancelled, summary: "Cancelled.".into(), findings: Vec::new(), cost_usd };
+        return StepResult::cancelled(cost_usd);
     }
     let Some(result) = result else {
         let detail = last_line(stderr).map(|line| format!(": {line}")).unwrap_or_default();
@@ -366,20 +431,28 @@ pub fn failure_summary(result: &ResultMessage) -> String {
     }
 }
 
+/// Runs one turn of a step: its skill, or the user's answer to what it
+/// asked. The step either finishes or asks again.
 pub async fn run_step(
     tools: &Tools,
     worktree: &Path,
-    command: &str,
+    turn: StepTurn,
     step: &RunStepRequest,
     context: &StepContext<'_>,
     cancel: &mut watch::Receiver<bool>,
     report: &(dyn Fn(StepProgress) + Sync),
-) -> StepResult {
-    let skill_arguments = step_arguments(command, step.input.as_deref(), step.kind, context);
+) -> StepEnd {
+    let skill_arguments = match &turn {
+        StepTurn::Begin { command } => step_arguments(command, step.input.as_deref(), step.kind, context),
+        StepTurn::Answer { session_id, answer } => answer_arguments(session_id, answer, step.kind, context),
+    };
     let skill_turn = match run_turn(tools, worktree, skill_arguments, cancel, report).await {
         Ok(turn) => turn,
-        Err(message) => return StepResult::failed(message, None),
+        Err(message) => return StepEnd::Finished(StepResult::failed(message, None)),
     };
+    if let Some(request) = input_request(&skill_turn) {
+        return StepEnd::NeedsInput(request);
+    }
 
     // Review skills with their own report format (such as `/code-review`)
     // answer in prose and skip the structured output. Asking again in the
@@ -392,12 +465,30 @@ pub async fn run_step(
             report(StepProgress::Activity("Ask for the findings in Skillflow's format".into()));
             match run_turn(tools, worktree, report_arguments(session_id, context), cancel, report).await {
                 Ok(report_turn) => Turn { result: add_costs(&skill_turn.result, report_turn.result), ..report_turn },
-                Err(message) => return StepResult::failed(message, skill_turn.cost_usd()),
+                Err(message) => return StepEnd::Finished(StepResult::failed(message, skill_turn.cost_usd())),
             }
         }
         _ => skill_turn,
     };
-    finish_step(step, context, turn.result, turn.cancelled, &turn.stderr)
+    StepEnd::Finished(finish_step(step, context, turn.result, turn.cancelled, &turn.stderr))
+}
+
+/// A turn that ended asking the user something, in a questions block or a
+/// call to `AskUserQuestion`, unless it was cancelled or has no session to
+/// resume.
+pub fn input_request(turn: &Turn) -> Option<InputRequest> {
+    if turn.cancelled {
+        return None;
+    }
+    let reply = turn.result.as_ref().map(|result| result.text.as_str()).unwrap_or_default();
+    let (message, questions) = questions::from_reply(reply)
+        .or_else(|| (!turn.questions.is_empty()).then(|| (reply.trim().to_string(), turn.questions.clone())))?;
+    Some(InputRequest {
+        session_id: turn.session_id.clone()?,
+        questions,
+        message: truncate(&message, SUMMARY_LENGTH),
+        cost_usd: turn.cost_usd(),
+    })
 }
 
 /// One `claude -p` process: a single turn of a step's session.
@@ -406,6 +497,8 @@ pub struct Turn {
     pub session_id: Option<String>,
     pub cancelled: bool,
     pub stderr: String,
+    /// What the turn asked the user, if it asked after its last other tool call.
+    pub questions: Vec<StepQuestion>,
 }
 
 impl Turn {
@@ -417,13 +510,7 @@ impl Turn {
 /// The later turn's result, charged with what the earlier turn cost too.
 fn add_costs(earlier: &Option<ResultMessage>, later: Option<ResultMessage>) -> Option<ResultMessage> {
     let earlier_cost = earlier.as_ref().and_then(|result| result.cost_usd);
-    later.map(|result| ResultMessage {
-        cost_usd: match (earlier_cost, result.cost_usd) {
-            (Some(earlier), Some(later)) => Some(earlier + later),
-            (earlier, later) => earlier.or(later),
-        },
-        ..result
-    })
+    later.map(|result| ResultMessage { cost_usd: sum_costs(earlier_cost, result.cost_usd), ..result })
 }
 
 pub async fn run_turn(
@@ -445,7 +532,7 @@ pub async fn run_turn(
     // Claude Code reports resolved paths (`/private/var/...` for `/var/...`).
     let root = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf()).to_string_lossy().into_owned();
     let mut lines = BufReader::new(stdout).lines();
-    let mut turn = Turn { result: None, session_id: None, cancelled: false, stderr: String::new() };
+    let mut turn = Turn { result: None, session_id: None, cancelled: false, stderr: String::new(), questions: Vec::new() };
     let mut watching_cancel = true;
     let mut kill_at: Option<Instant> = None;
 
@@ -468,6 +555,16 @@ pub async fn run_turn(
                             }
                             StreamUpdate::Session(_) => {}
                             StreamUpdate::Activity(text) => report(StepProgress::Activity(text)),
+                            // A step that went on working after asking decided
+                            // for itself, so it doesn't wait for an answer.
+                            StreamUpdate::ToolCall(text) => {
+                                turn.questions.clear();
+                                report(StepProgress::Activity(text));
+                            }
+                            StreamUpdate::Question(asked) => {
+                                report(StepProgress::Activity(format!("Asked: {}", truncate(&asked[0].question, ACTIVITY_LENGTH))));
+                                turn.questions = asked;
+                            }
                             StreamUpdate::Finished(message) => turn.result = Some(message),
                         }
                     }
