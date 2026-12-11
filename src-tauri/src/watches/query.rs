@@ -15,6 +15,9 @@ use crate::github::{self, GitHubAccess};
 /// GitHub search returns at most 1,000 results, 100 a page.
 const MAX_SEARCH_PAGES: usize = 10;
 const SEARCH_PAGE_SIZE: usize = 100;
+/// Repositories searched together in one query. Each adds a `repo:`
+/// qualifier, and GitHub refuses queries past a few hundred characters.
+const REPOSITORIES_PER_SEARCH: usize = 5;
 
 /// An open pull request waiting on the account's review.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,21 +61,50 @@ pub async fn waiting_on_review(access: &GitHubAccess, repository: &str) -> Resul
 }
 
 async fn search(access: &GitHubAccess, repository: &str) -> Result<Vec<u64>, String> {
-    let mut numbers = Vec::new();
+    let items = search_waiting_on_review(access, &format!("repo:{repository}"))
+        .await
+        .map_err(|error| format!("Couldn't search {repository} for pull requests waiting on your review: {error}"))?;
+    Ok(items.iter().filter_map(|item| item.get("number").and_then(Value::as_u64)).collect())
+}
+
+/// The open pull requests in `repositories` that wait on the account's
+/// review, directly or through one of its teams, as `owner/name#number`.
+pub async fn waiting_on_review_in(access: &GitHubAccess, repositories: &[String]) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    for group in repositories.chunks(REPOSITORIES_PER_SEARCH) {
+        let qualifiers: Vec<String> = group.iter().map(|repository| format!("repo:{repository}")).collect();
+        let items = search_waiting_on_review(access, &qualifiers.join("+")).await.map_err(|error| {
+            format!("Couldn't search {} for pull requests waiting on your review: {error}", group.join(", "))
+        })?;
+        keys.extend(items.iter().filter_map(search_item_key));
+    }
+    Ok(keys)
+}
+
+/// `owner/name#number` for a search result, whose repository comes only as
+/// its API URL (`https://api.github.com/repos/owner/name`).
+pub fn search_item_key(item: &Value) -> Option<String> {
+    let url = item.get("repository_url")?.as_str()?;
+    let repository = &url[url.find("/repos/")? + "/repos/".len()..];
+    Some(format!("{repository}#{}", item.get("number")?.as_u64()?))
+}
+
+/// Several `repo:` qualifiers match any of those repositories.
+async fn search_waiting_on_review(access: &GitHubAccess, repositories: &str) -> Result<Vec<Value>, String> {
+    let mut found = Vec::new();
     for page in 1..=MAX_SEARCH_PAGES {
         let path = format!(
-            "search/issues?q=repo:{repository}+is:pr+is:open+review-requested:%40me&sort=created&order=asc&per_page={SEARCH_PAGE_SIZE}&page={page}"
+            "search/issues?q={repositories}+is:pr+is:open+review-requested:%40me&sort=created&order=asc&per_page={SEARCH_PAGE_SIZE}&page={page}"
         );
-        let results = github::get(access, &path).await.map_err(|error| {
-            format!("Couldn't search {repository} for pull requests waiting on your review: {error}")
-        })?;
+        let results = github::get(access, &path).await?;
         let items = results.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
-        numbers.extend(items.iter().filter_map(|item| item.get("number").and_then(Value::as_u64)));
-        if items.len() < SEARCH_PAGE_SIZE {
+        let last_page = items.len() < SEARCH_PAGE_SIZE;
+        found.extend(items);
+        if last_page {
             break;
         }
     }
-    Ok(numbers)
+    Ok(found)
 }
 
 /// The pull request as a candidate, or `None` when GitHub left out a field it needs.

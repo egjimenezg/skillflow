@@ -1,9 +1,8 @@
 import { useMemo } from "react";
 
-import type { Skill } from "../../../lib/tauri/types";
-import { emptyWorkflow, type SequenceDirection } from "../model/graph";
-import { inferSkillKind } from "../model/skillKind";
-import type { CanvasPosition, PullRequestKey, SkillKind, Workflow } from "../types";
+import { emptyWorkflow } from "../model/graph";
+import { graphActions } from "../model/graphActions";
+import type { PullRequestKey, Workflow } from "../types";
 import type { WorkflowChange } from "../model/workflowsReducer";
 import { useWorkflowsContext } from "./useWorkflowsContext";
 
@@ -16,17 +15,7 @@ export function useWorkflow(pullRequestKey: PullRequestKey) {
   const actions = useMemo(() => {
     const apply = (workflowChange: WorkflowChange) => change(pullRequestKey, workflowChange);
     return {
-      addSkill: (skill: Skill) => apply({
-        type: "appendNode",
-        node: { id: crypto.randomUUID(), skillId: skill.id, skillName: skill.command, kind: inferSkillKind(skill) },
-      }),
-      removeNodes: (nodeIds: string[]) => apply({ type: "removeNodes", nodeIds }),
-      connect: (from: string, to: string) => apply({ type: "connect", from, to }),
-      removeEdges: (edgeIds: string[]) => apply({ type: "removeEdges", edgeIds }),
-      moveNodes: (positions: Record<string, CanvasPosition>) => apply({ type: "moveNodes", positions }),
-      moveInSequence: (nodeId: string, direction: SequenceDirection) => apply({ type: "moveInSequence", nodeId, direction }),
-      setNodeKind: (nodeId: string, kind: SkillKind) => apply({ type: "setNodeKind", nodeId, kind }),
-      tidyLayout: () => apply({ type: "tidyLayout" }),
+      ...graphActions(apply),
       /** Replaces the graph with a copy of a template's, and remembers the template. */
       copyTemplate: (workflow: Workflow, templateId: string) => {
         apply({ type: "replace", workflow: structuredClone(workflow) });
@@ -39,5 +28,3 @@ export function useWorkflow(pullRequestKey: PullRequestKey) {
 
   return { workflow, templateId, ...actions };
 }
-
-export type WorkflowActions = Omit<ReturnType<typeof useWorkflow>, "workflow" | "templateId">;

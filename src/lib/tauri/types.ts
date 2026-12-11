@@ -50,7 +50,7 @@ export type PullRequest = {
   base: { ref: string };
 };
 
-/** A skill from `~/.claude/skills` or from one of the user's enabled plugins. */
+/** A skill from `~/.claude/skills`, one of the user's enabled plugins, or a skill folder they added. */
 export type Skill = {
   /** Absolute path to the SKILL.md; unique within an inventory. */
   id: string;
@@ -62,8 +62,20 @@ export type Skill = {
   allowed_tools: string[];
   /** The plugin that provides the skill; `null` for one in `~/.claude/skills`. */
   plugin: string | null;
-  /** What a workflow step runs: `/<command>`. Plugin skills are `<plugin>:<name>`. */
+  /** The name of the added skill folder that provides it. */
+  folder: string | null;
+  /** What a workflow step runs: `/<command>`. Plugin and folder skills are `<plugin>:<name>`. */
   command: string;
+};
+
+/**
+ * A folder of skills the user added besides `~/.claude/skills`. Steps load it
+ * as a plugin named `name`, so its skills run as `/<name>:<skill>`.
+ */
+export type SkillFolder = {
+  /** Absolute path. */
+  path: string;
+  name: string;
 };
 
 /** The user's skills, their own and their enabled plugins'. */
@@ -73,7 +85,9 @@ export type SkillInventory = {
   /** Enabled plugins that provide skills. */
   plugins: string[];
   skills: Skill[];
-  /** Plugin files that couldn't be read; the rest of the inventory is still listed. */
+  /** The skill folders the user added, including any that are now missing. */
+  folders: SkillFolder[];
+  /** Plugin files that couldn't be read and added folders that are gone; the rest of the inventory is still listed. */
   problems: string[];
 };
 

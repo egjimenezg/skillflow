@@ -3,7 +3,7 @@ import { SkillKindToggle } from "./SkillKindToggle";
 import { SkillPicker } from "./SkillPicker";
 import type { Workflow, WorkflowNode } from "./types";
 import { useMissingSkillNodes } from "./hooks/useMissingSkillNodes";
-import type { WorkflowActions } from "./hooks/useWorkflow";
+import type { GraphActions } from "./model/graphActions";
 
 function StepRow({ node, stepNumber, isFirst, isLast, reorderable, missing, actions }: {
   node: WorkflowNode;
@@ -12,7 +12,7 @@ function StepRow({ node, stepNumber, isFirst, isLast, reorderable, missing, acti
   isLast: boolean;
   reorderable: boolean;
   missing: boolean;
-  actions: WorkflowActions;
+  actions: GraphActions;
 }) {
   return (
     <li className="step-row">
@@ -33,10 +33,10 @@ function StepRow({ node, stepNumber, isFirst, isLast, reorderable, missing, acti
   );
 }
 
-/** Lists the skills assigned to a pull request in run order, beside a picker to add more. */
+/** Lists a workflow's skills in run order, beside a picker to add more. */
 export function SkillAssignment({ workflow, actions, onOpenGraph }: {
   workflow: Workflow;
-  actions: WorkflowActions;
+  actions: GraphActions;
   onOpenGraph: () => void;
 }) {
   const stages = executionStages(workflow);
@@ -82,7 +82,7 @@ export function SkillAssignment({ workflow, actions, onOpenGraph }: {
         ) : (
           <div className="no-repositories">
             <h3>No skills assigned</h3>
-            <p>Add a skill from your inventory to start this pull request's workflow.</p>
+            <p>Add a skill from your inventory to start this workflow.</p>
           </div>
         )}
       </section>

@@ -491,6 +491,9 @@ fn base_command(tools: &Tools, directory: &Path) -> Command {
         .env_remove("CLAUDE_CODE_ENTRYPOINT")
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    for plugin in &tools.plugin_dirs {
+        command.arg("--plugin-dir").arg(plugin);
+    }
     command
 }
 

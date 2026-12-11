@@ -83,7 +83,7 @@ fn rejects_a_path_that_is_not_a_directory() {
 
 #[test]
 fn treats_a_missing_skills_directory_as_empty() {
-    let inventory = read_inventory(Path::new("/definitely/not/a/real/directory"), Path::new("/definitely/not/a/real/directory")).unwrap();
+    let inventory = read_inventory(Path::new("/definitely/not/a/real/directory"), Path::new("/definitely/not/a/real/directory"), Vec::new()).unwrap();
     assert!(inventory.skills.is_empty());
 }
 
@@ -96,7 +96,7 @@ fn reads_nested_skills_and_skips_hidden_staging() {
     root.write_skill("synced/bucket/docx", "---\nname: docx\ndescription: Work with Word\n---\n");
     root.write_skill("synced/bucket/.staging/half", "---\nname: half\ndescription: partial\n---\n");
 
-    let inventory = read_inventory(&root.0, Path::new("/definitely/not/a/real/directory")).unwrap();
+    let inventory = read_inventory(&root.0, Path::new("/definitely/not/a/real/directory"), Vec::new()).unwrap();
     let names: Vec<&str> = inventory.skills.iter().map(|skill| skill.name.as_str()).collect();
     assert_eq!(names, vec!["docx", "pdf"]);
 }
@@ -107,7 +107,7 @@ fn reads_nested_skills_and_skips_hidden_staging() {
 fn scans_the_local_skills_directory() {
     let home = std::env::var("HOME").unwrap();
     let root = user_skills_directory(Path::new(&home));
-    let inventory = read_inventory(&root, &Path::new(&home).join(".claude")).unwrap();
+    let inventory = read_inventory(&root, &Path::new(&home).join(".claude"), Vec::new()).unwrap();
     println!("plugins: {:?}; problems: {:?}", inventory.plugins, inventory.problems);
     for skill in inventory.skills.iter().filter(|skill| skill.plugin.is_some()) {
         println!("  /{}", skill.command);

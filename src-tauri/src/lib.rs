@@ -14,10 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::Utc;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use accounts::{Accounts, Restoration, RestoredAccount, SavedAccount, SavedAccountsFile};
 use github::GitHubAccess;
 use runs::history::RunHistoryFile;
+use skills::folders::SkillFoldersFile;
 use skills::Inventory;
 use templates::TemplatesFile;
 use watches::{WatchRuntime, WatchesFile};
@@ -89,17 +91,68 @@ async fn restore_github_accounts(
     Ok(restoration.get(&saved, &accounts).await)
 }
 
-/// Lists the skills in the user's `~/.claude/skills` and in their enabled plugins.
+/// Lists the skills in the user's `~/.claude/skills`, in their enabled
+/// plugins and in the skill folders they added.
 ///
-/// The directory is resolved here rather than accepted from the webview, so
+/// The directories are resolved here rather than accepted from the webview, so
 /// the frontend cannot point this command at arbitrary paths on disk.
 #[tauri::command]
-async fn read_skill_inventory(app: AppHandle) -> Result<Inventory, String> {
-    let home = app
-        .path()
+async fn read_skill_inventory(app: AppHandle, folders: State<'_, SkillFoldersFile>) -> Result<Inventory, String> {
+    skill_inventory(&app, &folders)
+}
+
+/// Asks for a skill folder with the system's folder picker and adds it. The
+/// picker opens here, not in the webview, so the webview never names a path
+/// to read. `None` when the picker is cancelled.
+#[tauri::command]
+async fn add_skill_folder(app: AppHandle, folders: State<'_, SkillFoldersFile>) -> Result<Option<Inventory>, String> {
+    let home = home_dir(&app)?;
+    let (picked_sender, picked) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Add a skill folder")
+        .set_directory(&home)
+        .pick_folder(move |folder| {
+            let _ = picked_sender.send(folder);
+        });
+    let Some(folder) = picked.await.map_err(|_| "The folder picker closed without an answer.".to_string())? else {
+        return Ok(None);
+    };
+    let folder = folder.into_path().map_err(|error| format!("Skillflow can't use that folder: {error}"))?;
+    skills::folders::add(
+        &folders,
+        &folder,
+        &skills::user_skills_directory(&home),
+        &skills::enabled_plugin_names(&home.join(".claude")),
+    )?;
+    skill_inventory(&app, &folders).map(Some)
+}
+
+/// Stops listing and running the skills of an added folder. The folder
+/// itself stays as it is.
+#[tauri::command]
+async fn remove_skill_folder(path: String, app: AppHandle, folders: State<'_, SkillFoldersFile>) -> Result<Inventory, String> {
+    skills::folders::remove(&folders, &runs::data_dir(&app)?, &path)?;
+    skill_inventory(&app, &folders)
+}
+
+fn home_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
         .home_dir()
-        .map_err(|error| format!("Could not find your home directory: {error}"))?;
-    skills::read_inventory(&skills::user_skills_directory(&home), &home.join(".claude"))
+        .map_err(|error| format!("Could not find your home directory: {error}"))
+}
+
+/// A skill folders file that can't be read is reported with the inventory,
+/// which still lists every other skill.
+fn skill_inventory(app: &AppHandle, folders: &SkillFoldersFile) -> Result<Inventory, String> {
+    let home = home_dir(app)?;
+    let (added, problem) = match folders.read() {
+        Ok(stored) => (stored.folders, None),
+        Err(problem) => (Vec::new(), Some(problem)),
+    };
+    let mut inventory = skills::read_inventory(&skills::user_skills_directory(&home), &home.join(".claude"), added)?;
+    inventory.problems.extend(problem);
+    Ok(inventory)
 }
 
 /// Forgets a connected account: its token, if it has one, and that it should
@@ -114,26 +167,21 @@ fn disconnect_github_account(
     accounts::forget(&saved, account_id)
 }
 
-/// Lists every pull request in the given repositories, whoever opened it.
-/// Narrowing to the account's own pull requests is a view filter in the UI.
+/// Lists the open pull requests, drafts included, in the given repositories,
+/// whoever opened them. Narrowing to the account's own pull requests, or to
+/// those waiting on its review, is a view filter in the UI.
 #[tauri::command]
 async fn list_pull_requests(
     account_id: u64,
     repositories: Vec<String>,
     accounts: State<'_, Accounts>,
 ) -> Result<Vec<Value>, String> {
-    if repositories.is_empty() {
-        return Err("Select at least one repository.".into());
-    }
-    if repositories.iter().any(|repo| !valid_repository(repo)) {
-        return Err("One of the selected repositories is invalid.".into());
-    }
-
+    validate_repositories(&repositories)?;
     let access = accounts.access(account_id)?;
     let mut pull_requests = Vec::new();
 
     for repository in repositories {
-        let path = format!("repos/{repository}/pulls?state=all&sort=updated&direction=desc&per_page=100");
+        let path = format!("repos/{repository}/pulls?state=open&sort=updated&direction=desc&per_page=100");
         for mut pull_request in github::get_all(&access, &path).await? {
             if let Some(object) = pull_request.as_object_mut() {
                 object.insert("repository_full_name".into(), Value::String(repository.clone()));
@@ -150,6 +198,30 @@ async fn list_pull_requests(
     });
 
     Ok(pull_requests)
+}
+
+/// The open pull requests in the given repositories that wait on the
+/// account's review, asked of it directly or of one of its teams, as
+/// `owner/name#number`. The same GitHub search a review watch makes.
+#[tauri::command]
+async fn list_review_requests(
+    account_id: u64,
+    repositories: Vec<String>,
+    accounts: State<'_, Accounts>,
+) -> Result<Vec<String>, String> {
+    validate_repositories(&repositories)?;
+    let access = accounts.access(account_id)?;
+    watches::query::waiting_on_review_in(&access, &repositories).await
+}
+
+fn validate_repositories(repositories: &[String]) -> Result<(), String> {
+    if repositories.is_empty() {
+        return Err("Select at least one repository.".into());
+    }
+    if repositories.iter().any(|repo| !valid_repository(repo)) {
+        return Err("One of the selected repositories is invalid.".into());
+    }
+    Ok(())
 }
 
 /// One pull request, in the same shape as `list_pull_requests` gives it, such
@@ -178,6 +250,7 @@ async fn read_pull_request(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Accounts::default())
         .manage(Restoration::default())
         .manage(runs::ActiveRuns::default())
@@ -187,6 +260,7 @@ pub fn run() {
             app.manage(SavedAccountsFile::load(data_dir.join("accounts.json")));
             app.manage(TemplatesFile::load(data_dir.join("templates.json")));
             app.manage(RunHistoryFile::load(data_dir.join("run-history.json")));
+            app.manage(SkillFoldersFile::load(data_dir.join("skill-folders.json")));
             let watches = WatchesFile::load(data_dir.join("watches.json"));
             watches::interrupt_unfinished(&watches, Utc::now());
             app.manage(watches);
@@ -199,7 +273,10 @@ pub fn run() {
             disconnect_github_account,
             restore_github_accounts,
             read_skill_inventory,
+            add_skill_folder,
+            remove_skill_folder,
             list_pull_requests,
+            list_review_requests,
             read_pull_request,
             runs::start_workflow_run,
             runs::cancel_workflow_run,

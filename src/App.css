@@ -174,6 +174,13 @@ input::placeholder { color: #a9abb0; }
 .plugin-badge { background: #fdf3e3; border-radius: 5px; color: #9a5b12; font-size: 10px; font-weight: 600; padding: 2px 6px; }
 .picker-title .plugin-badge { border-radius: 4px; font-size: 8px; padding: 1px 5px; }
 .invocable-badge { background: #eef2ff; border-radius: 5px; color: #4655c4; font-size: 10px; font-weight: 600; padding: 2px 6px; }
+.plugin-badge.folder { background: #e8f1fd; color: #1f5fae; }
+.skill-folders { border: 1px solid #ececed; border-radius: 8px; margin-bottom: 14px; }
+.skill-folder-row { align-items: center; border-bottom: 1px solid #ececed; display: flex; gap: 12px; padding: 10px 14px; }
+.skill-folder-info { align-items: center; display: flex; flex: 1; gap: 10px; min-width: 0; }
+.skill-folder-info strong { font-size: 13px; }
+.skill-folder-row small, .skill-folder-actions small { color: #6b6e73; font-size: 11.5px; }
+.skill-folder-actions { align-items: center; display: flex; gap: 12px; padding: 10px 14px; }
 .skill-path { background: #f4f4f5; border-radius: 4px; color: #6b6e73; font-size: 10.5px; padding: 2px 5px; }
 .tool-count { color: #6b6e73; flex-shrink: 0; font-size: 11px; white-space: nowrap; }
 
@@ -536,3 +543,18 @@ input::placeholder { color: #a9abb0; }
 .watch-form .schedule-window input[type="time"]:disabled { opacity: .45; }
 .schedule-cost { background: #f7f7f3; border-radius: 8px; color: #5e6065; font-size: 11px; line-height: 1.5; margin: 2px 0 0; padding: 8px 11px; }
 .template-used-by { margin: -2px 0 0 70px; }
+
+/* Saved workflows */
+.workflows-page { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.saved-workflow-list { display: flex; flex-direction: column; }
+.saved-workflow-row { align-items: center; background: #fff; border: 0; border-bottom: 1px solid #ecece8; display: flex; gap: 10px; padding: 11px 16px; text-align: left; }
+.saved-workflow-row:last-child { border-bottom: none; }
+.saved-workflow-row:hover { background: #fafaf8; }
+.saved-workflow-row.selected { background: #f6f9e8; }
+.saved-workflow-row strong { color: #292b30; font-size: 12px; }
+.saved-workflow-row small { color: #8b8e92; flex: 1; font-size: 10.5px; }
+.saved-workflow-header { grid-template-columns: minmax(0, 1fr) auto; }
+.saved-workflow-header input { background: #fff; border: 1px solid #dededa; border-radius: 7px; color: #25272c; display: block; font-size: 14px; font-weight: 600; height: 34px; margin: 4px 0 6px; max-width: 420px; padding: 0 10px; width: 100%; }
+.saved-workflow-footer { display: flex; gap: 8px; justify-content: flex-end; }
+.link-button.danger { color: #b0443a; }
+.review-requested { color: #6d7a2a; font-weight: 600; }

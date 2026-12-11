@@ -1,6 +1,8 @@
 # Skillflow
 
-Skillflow is a desktop app for reviewing GitHub pull requests with your Claude Code skills. You connect a GitHub account, choose repositories, and open a pull request. Then you arrange your skills into a workflow and run it. Each skill runs with Claude Code in a local checkout of the pull request.
+Skillflow is a desktop app for reviewing GitHub pull requests with your Claude Code skills. You connect a GitHub account, choose repositories, and open one of their open or draft pull requests. Then you arrange your skills into a workflow and run it. Each skill runs with Claude Code in a local checkout of the pull request.
+
+Workflows can also be built on their own in the Workflows view, then used as a template in any pull request. Skills come from `~/.claude/skills`, your enabled plugins, and any skill folders you add on the Skills page.
 
 Review skills report findings, which you can triage like this:
 - accept or reject each finding
@@ -90,7 +92,8 @@ Some Rust tests are skipped by default because they use your real `claude` or `g
 
 Saved settings live in the app's data folder; on macOS that's `~/Library/Application Support/com.egjimenezg.skillflow`. They are:
 - your accounts, without tokens
-- workflow templates
+- the skill folders you added
+- saved workflows (templates)
 - review watches
 - a record of which pull requests have already been through a workflow
 

@@ -27,7 +27,7 @@ import { SkillNode } from "./SkillNode";
 import { SkillPicker } from "./SkillPicker";
 import type { Workflow } from "./types";
 import { useMissingSkillNodes } from "./hooks/useMissingSkillNodes";
-import type { WorkflowActions } from "./hooks/useWorkflow";
+import type { GraphActions } from "./model/graphActions";
 
 const nodeTypes = { skill: SkillNode };
 const NOTICE_DURATION_MS = 3500;
@@ -59,7 +59,7 @@ function draggedConnection(state: FinalConnectionState) {
 function NodeInspector({ workflow, nodeId, actions, lastRunStep }: {
   workflow: Workflow;
   nodeId: string;
-  actions: WorkflowActions;
+  actions: GraphActions;
   lastRunStep: RunStep | undefined;
 }) {
   const { skills } = useSharedSkillInventory();
@@ -103,7 +103,7 @@ function EditingHelp() {
 /** The interactive graph of one pull request's workflow. */
 export function WorkflowEditor({ workflow, actions, stepsByNode }: {
   workflow: Workflow;
-  actions: WorkflowActions;
+  actions: GraphActions;
   /** The latest run's steps, to show each node's status and last result. */
   stepsByNode: Map<string, RunStep>;
 }) {

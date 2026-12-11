@@ -37,7 +37,7 @@ export async function disconnectGitHubAccount(accountId: number): Promise<void> 
   return invoke("disconnect_github_account", { accountId });
 }
 
-/** Every pull request in the given repositories, whoever opened it. */
+/** The open pull requests, drafts included, in the given repositories, whoever opened them. */
 export async function listPullRequests(params: {
   accountId: number;
   repositories: string[];
@@ -45,12 +45,23 @@ export async function listPullRequests(params: {
   return invoke<PullRequest[]>("list_pull_requests", params);
 }
 
-/** Commands reject with a plain string; anything else is unexpected. */
+/**
+ * The open pull requests in the given repositories that wait on the account's
+ * review, asked of it directly or of one of its teams, as `owner/name#number`.
+ */
+export async function listReviewRequests(params: {
+  accountId: number;
+  repositories: string[];
+}): Promise<string[]> {
+  return invoke<string[]>("list_review_requests", params);
+}
+
 /** One pull request, shaped like those `listPullRequests` gives, such as one a review watch ran on. */
 export async function readPullRequest(params: { accountId: number; repository: string; number: number }): Promise<PullRequest> {
   return invoke("read_pull_request", params);
 }
 
+/** Commands reject with a plain string; anything else is unexpected. */
 export function commandErrorMessage(reason: unknown, fallback: string) {
   return typeof reason === "string" ? reason : fallback;
 }

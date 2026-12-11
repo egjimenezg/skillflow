@@ -1,18 +1,20 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-import { ChevronRightIcon, LockIcon, PullIcon, SearchIcon, SkillIcon, WatchIcon } from "./components/icons";
+import { ChevronRightIcon, LockIcon, PullIcon, SearchIcon, SkillIcon, WatchIcon, WorkflowIcon } from "./components/icons";
 import type { ConnectedAccount } from "./features/accounts/types";
 import {
-  authorFilters,
   countByFilter,
-  filterByAuthor,
+  filterByInvolvement,
   filterPullRequests,
-  isAuthoredBy,
   filters,
+  involvementFilters,
+  isAuthoredBy,
+  isReviewRequested,
   pullRequestStatus,
-  type AuthorFilter,
+  reviewRequestSet,
   type Filter,
+  type InvolvementFilter,
 } from "./features/pull-requests/filters";
 import { acceptsWorkflow, pullRequestKey } from "./features/pull-requests/identity";
 import { PullRequestWorkspace, type WorkspaceTab } from "./features/pull-requests/PullRequestWorkspace";
@@ -23,6 +25,7 @@ import { WatchesPage } from "./features/watches/WatchesPage";
 import type { WorkspaceTarget } from "./features/watches/WatchRunRow";
 import { emptyWorkflow, nodeCount } from "./features/workflows/model/graph";
 import { useWorkflows } from "./features/workflows/hooks/useWorkflows";
+import { WorkflowsPage } from "./features/workflows/WorkflowsPage";
 import { relativeDate } from "./lib/date";
 import {
   commandErrorMessage,
@@ -30,13 +33,19 @@ import {
   connectGitHubCliAccount,
   disconnectGitHubAccount,
   listPullRequests,
+  listReviewRequests,
   readPullRequest,
   restoreGitHubAccounts,
 } from "./lib/tauri/github";
 import type { ConnectionMethod, ConnectionResponse, PullRequest, SavedAccount } from "./lib/tauri/types";
 import "./App.css";
 
-type View = "pull-requests" | "skills" | "watches";
+type View = "pull-requests" | "workflows" | "skills" | "watches";
+
+/** The pull requests waiting on the viewer's review, or why GitHub couldn't say. */
+type ReviewRequests = { keys: ReadonlySet<string>; error: string | null };
+
+const noReviewRequests: ReviewRequests = { keys: new Set(), error: null };
 
 /** A saved account that didn't reconnect at launch, and why. */
 type StaleAccount = { account: SavedAccount; reason: string };
@@ -60,7 +69,10 @@ function App() {
   const [repositoryQuery, setRepositoryQuery] = useState("");
   const [pullRequests, setPullRequests] = useState<PullRequest[]>([]);
   const [activeFilter, setActiveFilter] = useState<Filter>("all");
-  const [authorFilter, setAuthorFilter] = useState<AuthorFilter>("everyone");
+  const [involvementFilter, setInvolvementFilter] = useState<InvolvementFilter>("everyone");
+  const [reviewRequests, setReviewRequests] = useState<ReviewRequests>(noReviewRequests);
+  // A template "Schedule…" in the Workflows view hands to a new review watch.
+  const [scheduleTemplateId, setScheduleTemplateId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [connectingWith, setConnectingWith] = useState<ConnectionMethod | null>(null);
   const [loadingPullRequests, setLoadingPullRequests] = useState(false);
@@ -104,16 +116,16 @@ function App() {
   );
 
   const viewerLogin = activeAccount?.login ?? "";
-  const authorScopedPullRequests = useMemo(
-    () => filterByAuthor(pullRequests, authorFilter, viewerLogin),
-    [authorFilter, pullRequests, viewerLogin],
+  const involvedPullRequests = useMemo(
+    () => filterByInvolvement(pullRequests, involvementFilter, viewerLogin, reviewRequests.keys),
+    [involvementFilter, pullRequests, reviewRequests, viewerLogin],
   );
 
-  const counts = useMemo(() => countByFilter(authorScopedPullRequests), [authorScopedPullRequests]);
+  const counts = useMemo(() => countByFilter(involvedPullRequests), [involvedPullRequests]);
 
   const visiblePullRequests = useMemo(
-    () => filterPullRequests(authorScopedPullRequests, activeFilter, query),
-    [activeFilter, authorScopedPullRequests, query],
+    () => filterPullRequests(involvedPullRequests, activeFilter, query),
+    [activeFilter, involvedPullRequests, query],
   );
 
   function updateActiveAccount(update: (account: ConnectedAccount) => ConnectedAccount) {
@@ -143,6 +155,7 @@ function App() {
       setTokenInput("");
       setShowConnect(false);
       setPullRequests([]);
+      setReviewRequests(noReviewRequests);
       setHasLoaded(false);
       setOpenedPullRequest(null);
       setRepositoryQuery("");
@@ -158,6 +171,7 @@ function App() {
     setShowConnect(false);
     setRepositoryQuery("");
     setPullRequests([]);
+    setReviewRequests(noReviewRequests);
     setHasLoaded(false);
     setOpenedPullRequest(null);
     setError("");
@@ -176,6 +190,7 @@ function App() {
     setActiveAccountId(remaining[0]?.id ?? null);
     setShowConnect(remaining.length === 0);
     setPullRequests([]);
+    setReviewRequests(noReviewRequests);
     setHasLoaded(false);
     setOpenedPullRequest(null);
     setError("");
@@ -212,18 +227,26 @@ function App() {
     }
     setLoadingPullRequests(true);
     setError("");
+    const params = { accountId: activeAccount.id, repositories: activeAccount.selectedRepositories };
     try {
-      const results = await listPullRequests({
-        accountId: activeAccount.id,
-        repositories: activeAccount.selectedRepositories,
-      });
+      // The list still shows when GitHub can't say whose review is waited on;
+      // only the "Review requested" filter then reports why.
+      const [results, requested] = await Promise.all([
+        listPullRequests(params),
+        listReviewRequests(params).then(
+          (keys): ReviewRequests => ({ keys: reviewRequestSet(keys), error: null }),
+          (reason): ReviewRequests => ({ keys: new Set(), error: commandErrorMessage(reason, "The pull requests waiting on your review couldn't be found.") }),
+        ),
+      ]);
       setPullRequests(results);
+      setReviewRequests(requested);
       setHasLoaded(true);
       setOpenedPullRequest(null);
       setActiveFilter("all");
       setQuery("");
     } catch (reason) {
       setPullRequests([]);
+      setReviewRequests(noReviewRequests);
       setHasLoaded(false);
       setError(commandErrorMessage(reason, "Unable to load pull requests."));
     } finally {
@@ -259,9 +282,27 @@ function App() {
     setView("pull-requests");
   }
 
+  function showView(next: View) {
+    setScheduleTemplateId(null);
+    setView(next);
+  }
+
+  function scheduleTemplate(templateId: string) {
+    setScheduleTemplateId(templateId);
+    setView("watches");
+  }
+
   function closeWorkspace() {
     setOpenedPullRequest(null);
     if (openedFromWatches) setView("watches");
+  }
+
+  function emptyResultsMessage() {
+    if (involvedPullRequests.length) return "Try a different status or search term.";
+    if (!pullRequests.length) return "The selected repositories have no open pull requests.";
+    if (involvementFilter === "mine") return `@${viewerLogin} has no open pull request in the selected repositories.`;
+    if (involvementFilter === "reviewRequested") return reviewRequests.error ?? `No open pull request in the selected repositories waits on @${viewerLogin}'s review.`;
+    return "The selected repositories have no open pull requests.";
   }
 
   const allVisibleSelected = Boolean(visibleRepositories.length)
@@ -270,6 +311,7 @@ function App() {
   // Which panels the current view and connection state put on screen. Sections
   // that read `activeAccount` still test it inline so it narrows to non-null.
   const showingPullRequests = view === "pull-requests";
+  const showingWorkflows = view === "workflows";
   const showingSkills = view === "skills";
   const showingWatches = view === "watches";
   const showWorkspace = showingPullRequests && Boolean(openedPullRequest);
@@ -286,9 +328,10 @@ function App() {
         <div className="brand"><div className="brand-mark"><PullIcon size={17} /></div><span>Skillflow</span></div>
         <nav aria-label="Main navigation">
           <p className="nav-heading">Workspace</p>
-          <button className={`nav-item ${view === "pull-requests" ? "active" : ""}`} onClick={() => setView("pull-requests")} type="button"><PullIcon />Pull requests</button>
-          <button className={`nav-item ${view === "skills" ? "active" : ""}`} onClick={() => setView("skills")} type="button"><SkillIcon />Skills</button>
-          <button className={`nav-item ${view === "watches" ? "active" : ""}`} onClick={() => setView("watches")} type="button">
+          <button className={`nav-item ${view === "pull-requests" ? "active" : ""}`} onClick={() => showView("pull-requests")} type="button"><PullIcon />Pull requests</button>
+          <button className={`nav-item ${view === "workflows" ? "active" : ""}`} onClick={() => showView("workflows")} type="button"><WorkflowIcon />Workflows</button>
+          <button className={`nav-item ${view === "skills" ? "active" : ""}`} onClick={() => showView("skills")} type="button"><SkillIcon />Skills</button>
+          <button className={`nav-item ${view === "watches" ? "active" : ""}`} onClick={() => showView("watches")} type="button">
             <WatchIcon />Watches
             {watchFailures > 0 && <span className="nav-count" title={`${watchFailures} failed in the watches' latest checks`}>{watchFailures}</span>}
           </button>
@@ -302,7 +345,7 @@ function App() {
             <button
               className="account-nav stale"
               key={stale.account.id}
-              onClick={() => { setView("pull-requests"); setOpenedPullRequest(null); setReconnecting(stale); setShowConnect(true); setError(""); }}
+              onClick={() => { showView("pull-requests"); setOpenedPullRequest(null); setReconnecting(stale); setShowConnect(true); setError(""); }}
               title={stale.reason}
               type="button"
             >
@@ -316,7 +359,9 @@ function App() {
 
       <main className="main-content">
         <header className="page-header">
-          {showingSkills
+          {showingWorkflows
+            ? <div><p className="eyebrow">LOCAL</p><h1>Workflows</h1><p className="page-description">Build workflows from your skills, to use in pull requests or run on a schedule.</p></div>
+            : showingSkills
             ? <div><p className="eyebrow">LOCAL</p><h1>Skills</h1><p className="page-description">Read the skills available to build flows from.</p></div>
             : showingWatches
             ? <div><p className="eyebrow">AUTOMATION</p><h1>Review watches</h1><p className="page-description">Run a workflow template on the pull requests waiting on your review, on a schedule.</p></div>
@@ -354,7 +399,7 @@ function App() {
         {showRepositoryPicker && activeAccount && (
           <section className="repository-card" aria-labelledby="repository-title">
             <div className="repository-header">
-              <div><p className="section-kicker">CUSTOMIZE VIEW</p><h2 id="repository-title">Choose repositories</h2><p>Pull requests from everyone are loaded; use the Mine filter to see only those opened by @{activeAccount.login}.</p></div>
+              <div><p className="section-kicker">CUSTOMIZE VIEW</p><h2 id="repository-title">Choose repositories</h2><p>Open and draft pull requests from everyone are loaded; filter them to those opened by @{activeAccount.login}, or to those waiting on their review.</p></div>
               <button className="disconnect-button" onClick={disconnectAccount} type="button">Disconnect account</button>
             </div>
             <div className="repository-toolbar">
@@ -389,8 +434,8 @@ function App() {
               <div className="filter-tabs" role="tablist" aria-label="Filter pull requests">
                 {filters.map((filter) => <button aria-selected={activeFilter === filter.value} className={activeFilter === filter.value ? "selected" : ""} key={filter.value} onClick={() => setActiveFilter(filter.value)} role="tab" type="button">{filter.label}<span>{counts[filter.value]}</span></button>)}
               </div>
-              <div aria-label="Filter by author" className="kind-toggle author-toggle" role="radiogroup">
-                {authorFilters.map((option) => <button aria-checked={authorFilter === option.value} className={authorFilter === option.value ? "selected" : ""} key={option.value} onClick={() => setAuthorFilter(option.value)} role="radio" type="button">{option.label}</button>)}
+              <div aria-label="Filter by involvement" className="kind-toggle author-toggle" role="radiogroup">
+                {involvementFilters.map((option) => <button aria-checked={involvementFilter === option.value} className={involvementFilter === option.value ? "selected" : ""} key={option.value} onClick={() => setInvolvementFilter(option.value)} role="radio" type="button">{option.label}</button>)}
               </div>
               <div className="search-box"><SearchIcon /><input aria-label="Search pull requests" onChange={(event) => setQuery(event.target.value)} placeholder="Search pull requests…" value={query} /></div>
             </div>
@@ -402,13 +447,13 @@ function App() {
                 return (
                   <button className="pr-row" key={pr.id} onClick={() => openPullRequest(pr)} title={acceptsWorkflow(pr) ? "Configure this pull request's skill workflow" : "Open on GitHub"} type="button">
                     <div className={`pr-status ${status}`}><PullIcon size={18} /></div>
-                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}{assignedSkills > 0 && <span className="workflow-badge">{assignedSkills} skill{assignedSkills === 1 ? "" : "s"}</span>}{watchedRun && <span className={`watch-badge ${watchedRun.state}`} title={`A review watch ran ${watchedRun.templateName ?? "a template"} on it ${relativeDate(watchedRun.startedAt)}`}><WatchIcon size={10} />Watch</span>}</div><p>{pr.repository_full_name} · #{pr.number} · <span className="pr-author"><img alt="" src={pr.user.avatar_url} />{isAuthoredBy(pr, viewerLogin) ? "you" : `@${pr.user.login}`}</span> · opened {relativeDate(pr.created_at)}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
+                    <div className="pr-details"><div className="pr-title-line"><h3>{pr.title}</h3>{pr.draft && <span className="draft-badge">Draft</span>}{assignedSkills > 0 && <span className="workflow-badge">{assignedSkills} skill{assignedSkills === 1 ? "" : "s"}</span>}{watchedRun && <span className={`watch-badge ${watchedRun.state}`} title={`A review watch ran ${watchedRun.templateName ?? "a template"} on it ${relativeDate(watchedRun.startedAt)}`}><WatchIcon size={10} />Watch</span>}</div><p>{pr.repository_full_name} · #{pr.number} · <span className="pr-author"><img alt="" src={pr.user.avatar_url} />{isAuthoredBy(pr, viewerLogin) ? "you" : `@${pr.user.login}`}</span> · opened {relativeDate(pr.created_at)}{isReviewRequested(pr, reviewRequests.keys) && <> · <span className="review-requested">your review requested</span></>}</p><div className="branch-line"><code>{pr.head.ref}</code><span>→</span><code>{pr.base.ref}</code></div></div>
                     <span className={`state-label ${status}`}><span />{status}</span>
                     <span className="updated">Updated {relativeDate(pr.updated_at)}</span>
                     <ChevronRightIcon />
                   </button>
                 );
-              }) : <div className="empty-results"><PullIcon size={26} /><h3>No matching pull requests</h3><p>{authorScopedPullRequests.length ? "Try a different status or search term." : authorFilter === "mine" && pullRequests.length ? `@${viewerLogin} has not opened a pull request in the selected repositories.` : "The selected repositories have no pull requests."}</p></div>}
+              }) : <div className="empty-results"><PullIcon size={26} /><h3>No matching pull requests</h3><p>{emptyResultsMessage()}</p></div>}
             </div>
           </section>
         )}
@@ -424,8 +469,9 @@ function App() {
             pullRequest={openedPullRequest}
           />
         )}
+        {showingWorkflows && <WorkflowsPage onSchedule={scheduleTemplate} />}
         {showingSkills && <SkillInventory searchIcon={<SearchIcon />} />}
-        {showingWatches && <WatchesPage accounts={accounts} onOpen={openWatchedPullRequest} />}
+        {showingWatches && <WatchesPage accounts={accounts} onOpen={openWatchedPullRequest} scheduleTemplateId={scheduleTemplateId} />}
       </main>
     </div>
   );

@@ -1,7 +1,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{json, Value};
 
-use super::{candidate, review_requested_at};
+use super::{candidate, review_requested_at, search_item_key};
 
 fn at(day: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
@@ -87,4 +87,11 @@ fn finds_real_pull_requests_waiting_on_review() {
             println!("#{number}: {} timeline events; counts from {} ({:?})", timeline.len(), read.requested_at, read.title);
         }
     });
+}
+
+#[test]
+fn names_a_search_result_by_its_repository_and_number() {
+    let item = json!({ "number": 7, "repository_url": "https://api.github.com/repos/octo/app" });
+    assert_eq!(search_item_key(&item), Some("octo/app#7".to_string()));
+    assert_eq!(search_item_key(&json!({ "number": 7 })), None);
 }

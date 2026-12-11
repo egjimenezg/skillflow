@@ -30,6 +30,9 @@ pub struct Tools {
     /// The `PATH` given to `claude` and `git`, so the commands Claude runs
     /// find the same programs as in the user's terminal.
     pub path: OsString,
+    /// Plugins every `claude` gets with `--plugin-dir`: the ones Skillflow
+    /// writes for the user's added skill folders (`skills::folders`).
+    pub plugin_dirs: Vec<PathBuf>,
 }
 
 static SEARCH_PATH: OnceCell<OsString> = OnceCell::const_new();
@@ -60,7 +63,7 @@ pub async fn tools() -> Result<Tools, String> {
         })?,
     };
     let git = find_executable("git", &path).ok_or("Git was not found on this computer.")?;
-    Ok(Tools { claude, git, path })
+    Ok(Tools { claude, git, path, plugin_dirs: Vec::new() })
 }
 
 /// Asks the user's shell for the `PATH` its profile builds. Interactive and

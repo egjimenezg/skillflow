@@ -130,6 +130,7 @@ impl ScratchRemote {
             claude: PathBuf::from("claude"),
             git: PathBuf::from("git"),
             path: std::env::var_os("PATH").unwrap_or_default(),
+            plugin_dirs: Vec::new(),
         }
     }
 

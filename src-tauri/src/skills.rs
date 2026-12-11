@@ -1,5 +1,6 @@
-//! Reads the user's Claude Code skills (`~/.claude/skills`) and the skills of
-//! their enabled plugins (`plugins.rs`) into an inventory.
+//! Reads the user's Claude Code skills (`~/.claude/skills`), the skills of
+//! their enabled plugins (`plugins.rs`) and those of the skill folders they
+//! added in Skillflow (`folders.rs`) into an inventory.
 //!
 //! A skill is a directory containing a `SKILL.md` whose YAML frontmatter
 //! carries at least a `name` and a `description`.
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub mod folders;
 mod plugins;
 
 /// Skills nest a few levels under a marketplace or plugin root; this bounds the
@@ -28,8 +30,10 @@ pub struct Skill {
     pub allowed_tools: Vec<String>,
     /// The plugin that provides the skill; `None` for one in `~/.claude/skills`.
     pub plugin: Option<String>,
-    /// What a workflow step runs it as: `/<command>`. A plugin's skills are
-    /// namespaced, as `<plugin>:<name>`.
+    /// The name of the added skill folder that provides it (`folders.rs`).
+    pub folder: Option<String>,
+    /// What a workflow step runs it as: `/<command>`. A plugin's or an added
+    /// folder's skills are namespaced, as `<plugin>:<name>`.
     pub command: String,
 }
 
@@ -125,6 +129,7 @@ fn read_skill(path: &Path) -> Option<Skill> {
         id: path.to_string_lossy().to_string(),
         command: name.clone(),
         plugin: None,
+        folder: None,
         name,
         description: scalar("description").unwrap_or_default(),
         source: directory.to_string_lossy().to_string(),
@@ -185,7 +190,10 @@ pub struct Inventory {
     /// The enabled plugins whose skills are included.
     pub plugins: Vec<String>,
     pub skills: Vec<Skill>,
-    /// Plugin files that couldn't be read. The user's own skills are listed anyway.
+    /// The skill folders the user added, whether or not they still exist.
+    pub folders: Vec<folders::SkillFolder>,
+    /// Plugin files that couldn't be read, and added folders that are gone.
+    /// The rest of the skills are listed anyway.
     pub problems: Vec<String>,
 }
 
@@ -194,22 +202,32 @@ pub fn user_skills_directory(home: &Path) -> PathBuf {
     home.join(".claude").join("skills")
 }
 
-/// Reads the skills under `root` and those of the plugins enabled in
-/// `claude_dir` (`~/.claude`), sorted by name.
+/// Reads the skills under `root`, those of the plugins enabled in
+/// `claude_dir` (`~/.claude`) and those of the added `folders`, sorted by name.
 ///
 /// A missing directory means no skills have been installed yet, so it yields
 /// an empty inventory rather than an error.
-pub fn read_inventory(root: &Path, claude_dir: &Path) -> Result<Inventory, String> {
+pub fn read_inventory(root: &Path, claude_dir: &Path, folders: Vec<folders::SkillFolder>) -> Result<Inventory, String> {
     let mut skills = if root.exists() { scan(root)? } else { Vec::new() };
-    let plugins = plugins::read(claude_dir);
+    let mut plugins = plugins::read(claude_dir);
     skills.extend(plugins.skills);
+    let (folder_skills, folder_problems) = folders::read(&folders);
+    skills.extend(folder_skills);
+    plugins.problems.extend(folder_problems);
     sort_by_name(&mut skills);
     Ok(Inventory {
         root: root.to_string_lossy().to_string(),
         plugins: plugins.plugins,
         skills,
+        folders,
         problems: plugins.problems,
     })
+}
+
+/// The names of the enabled plugins that provide skills, which an added
+/// folder's name must not shadow.
+pub fn enabled_plugin_names(claude_dir: &Path) -> Vec<String> {
+    plugins::read(claude_dir).plugins
 }
 
 fn sort_by_name(skills: &mut [Skill]) {

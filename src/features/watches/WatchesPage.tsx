@@ -11,7 +11,12 @@ import { WatchEditor } from "./WatchEditor";
 import type { OpenWorkspace } from "./WatchRunRow";
 
 /** Lists the review watches, with their checks and the progress of their runs, and creates or edits one. */
-export function WatchesPage({ accounts, onOpen }: { accounts: ConnectedAccount[]; onOpen: OpenWorkspace }) {
+export function WatchesPage({ accounts, onOpen, scheduleTemplateId = null }: {
+  accounts: ConnectedAccount[];
+  onOpen: OpenWorkspace;
+  /** Opens with a new watch that runs this template, as "Schedule…" in the Workflows view asks. */
+  scheduleTemplateId?: string | null;
+}) {
   const { watches, maxParallelRuns, loaded, error } = useWatches();
   const cards = useRef(new Map<string, HTMLElement>());
   const usage = slotUsage(watches);
@@ -21,7 +26,7 @@ export function WatchesPage({ accounts, onOpen }: { accounts: ConnectedAccount[]
     const watch = watches.find((each) => each.checks.some((check) => check.started.some((run) => run.state === "running" || run.state === "queued")));
     if (watch) cards.current.get(watch.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
-  const [editing, setEditing] = useState<string | "new" | null>(null);
+  const [editing, setEditing] = useState<string | "new" | null>(scheduleTemplateId ? "new" : null);
   const [limitError, setLimitError] = useState("");
   const editedWatch = watches.find((watch) => watch.id === editing) ?? null;
   const connectedIds = new Set(accounts.map((account) => account.id));
@@ -60,14 +65,20 @@ export function WatchesPage({ accounts, onOpen }: { accounts: ConnectedAccount[]
       {(error || limitError) && <div className="error-message" role="alert">{error || limitError}</div>}
 
       {editing !== null && (
-        <WatchEditor accounts={accounts} key={editing} onDone={() => setEditing(null)} watch={editing === "new" ? null : editedWatch} />
+        <WatchEditor
+          accounts={accounts}
+          initialTemplateId={scheduleTemplateId ?? ""}
+          key={editing}
+          onDone={() => setEditing(null)}
+          watch={editing === "new" ? null : editedWatch}
+        />
       )}
 
       {loaded && !watches.length && editing === null && (
         <div className="empty-state">
           <div className="empty-illustration"><WatchIcon size={30} /></div>
           <h2>No review watches yet</h2>
-          <p>Save a pull request&rsquo;s workflow as a template, then create a watch to run it on the pull requests waiting on your review.</p>
+          <p>Save a workflow in the Workflows view, then create a watch to run it on the pull requests waiting on your review.</p>
         </div>
       )}
 

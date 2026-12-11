@@ -1,34 +1,30 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { commandErrorMessage } from "../../../lib/tauri/github";
-import { readSkillInventory } from "../../../lib/tauri/skills";
-import type { Skill } from "../../../lib/tauri/types";
+import { addSkillFolder, readSkillInventory, removeSkillFolder } from "../../../lib/tauri/skills";
+import type { SkillInventory } from "../../../lib/tauri/types";
 
-/** Owns the inventory of the user's `~/.claude/skills` and their enabled plugins' skills. */
+// Stable stand-ins until the first scan, so memos over them don't rerun every render.
+const notScanned: SkillInventory = { root: "", plugins: [], skills: [], folders: [], problems: [] };
+
+/**
+ * Owns the inventory of the user's skills: `~/.claude/skills`, their enabled
+ * plugins' skills, and the skill folders they added. Adding or removing a
+ * folder answers with the new inventory, so it never needs a rescan.
+ */
 export function useSkillInventory() {
-  const [root, setRoot] = useState<string | null>(null);
-  const [plugins, setPlugins] = useState<string[]>([]);
-  const [skills, setSkills] = useState<Skill[]>([]);
-  const [problems, setProblems] = useState<string[]>([]);
+  const [inventory, setInventory] = useState<SkillInventory | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [changingFolders, setChangingFolders] = useState(false);
   const [error, setError] = useState("");
-  const [hasScanned, setHasScanned] = useState(false);
 
   const scan = useCallback(async () => {
     setScanning(true);
     setError("");
     try {
-      const inventory = await readSkillInventory();
-      setSkills(inventory.skills);
-      setPlugins(inventory.plugins);
-      setProblems(inventory.problems);
-      setRoot(inventory.root);
-      setHasScanned(true);
+      setInventory(await readSkillInventory());
     } catch (reason) {
-      setSkills([]);
-      setPlugins([]);
-      setProblems([]);
-      setHasScanned(false);
+      setInventory(null);
       setError(commandErrorMessage(reason, "Could not read your skills folder."));
     } finally {
       setScanning(false);
@@ -39,5 +35,42 @@ export function useSkillInventory() {
     void scan();
   }, [scan]);
 
-  return { root, plugins, skills, problems, scanning, error, hasScanned, rescan: scan };
+  const changeFolders = useCallback(async (change: () => Promise<SkillInventory | null>, fallback: string) => {
+    setChangingFolders(true);
+    setError("");
+    try {
+      const changed = await change();
+      if (changed) setInventory(changed);
+    } catch (reason) {
+      setError(commandErrorMessage(reason, fallback));
+    } finally {
+      setChangingFolders(false);
+    }
+  }, []);
+
+  /** Asks for a folder with the system's folder picker; cancelling it changes nothing. */
+  const addFolder = useCallback(
+    () => changeFolders(addSkillFolder, "The folder couldn't be added."),
+    [changeFolders],
+  );
+  const removeFolder = useCallback(
+    (path: string) => changeFolders(() => removeSkillFolder(path), "The folder couldn't be removed."),
+    [changeFolders],
+  );
+
+  const { plugins, skills, folders, problems } = inventory ?? notScanned;
+  return {
+    root: inventory?.root ?? null,
+    plugins,
+    skills,
+    folders,
+    problems,
+    scanning,
+    changingFolders,
+    error,
+    hasScanned: inventory !== null,
+    rescan: scan,
+    addFolder,
+    removeFolder,
+  };
 }

@@ -20,7 +20,7 @@ const scheduleKinds: { value: WatchSchedule["kind"]; label: string }[] = [
   { value: "manual", label: "Only when I press Check now" },
 ];
 
-function draftOf(watch: Watch | null, accounts: ConnectedAccount[]): WatchDraft {
+function draftOf(watch: Watch | null, accounts: ConnectedAccount[], templateId: string): WatchDraft {
   if (watch) {
     const { id, accountId, repository, enabled, schedule, templateId, batchSize } = watch;
     return { id, accountId, repository, enabled, schedule, templateId, batchSize };
@@ -31,20 +31,22 @@ function draftOf(watch: Watch | null, accounts: ConnectedAccount[]): WatchDraft 
     repository: "",
     enabled: true,
     schedule: { kind: "daily", time: "09:00", days: workdays },
-    templateId: "",
+    templateId,
     batchSize: 3,
   };
 }
 
 /** Creates a review watch, or changes `watch`. A new or changed schedule starts from now. */
-export function WatchEditor({ watch, accounts, onDone }: {
+export function WatchEditor({ watch, accounts, initialTemplateId = "", onDone }: {
   watch: Watch | null;
+  /** The template a new watch starts with, such as one scheduled from the Workflows view. */
+  initialTemplateId?: string;
   /** Connected accounts. A watch's own account stays selectable while it isn't connected. */
   accounts: ConnectedAccount[];
   onDone: () => void;
 }) {
   const { templates, error: templatesError } = useWorkflowTemplates();
-  const [draft, setDraft] = useState(() => draftOf(watch, accounts));
+  const [draft, setDraft] = useState(() => draftOf(watch, accounts, initialTemplateId));
   // One draft per kind of schedule, so switching kinds and back loses nothing.
   const [kind, setKind] = useState<WatchSchedule["kind"]>(draft.schedule.kind);
   const [daily, setDaily] = useState<DailyDraft>(() =>

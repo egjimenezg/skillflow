@@ -335,3 +335,26 @@ fn traces_a_real_cross_file_bug() {
     });
     std::fs::remove_dir_all(&repository).unwrap();
 }
+
+/// Free: `/clear` needs no model turn. Checks that the plugin Skillflow writes
+/// for an added skill folder makes its skills available to a step.
+#[test]
+#[ignore]
+fn loads_the_skills_of_an_added_folder() {
+    use crate::skills::folders::{plugin_directories, SkillFolder};
+
+    let scratch = std::env::temp_dir().join(format!("skillflow-folder-plugin-{}", std::process::id()));
+    let folder = scratch.join("team-skills");
+    std::fs::create_dir_all(folder.join("folder-probe")).unwrap();
+    std::fs::write(folder.join("folder-probe").join("SKILL.md"), "---\nname: folder-probe\ndescription: Says hello.\n---\nSay hello.\n").unwrap();
+    let added = SkillFolder { path: folder.to_string_lossy().into_owned(), name: "team-skills".into() };
+
+    let commands = tauri::async_runtime::block_on(async {
+        let plugin_dirs = plugin_directories(&[added], &scratch.join("data")).unwrap();
+        let tools = crate::environment::Tools { plugin_dirs, ..crate::environment::tools().await.unwrap() };
+        super::available_commands(&tools, &scratch).await.unwrap()
+    });
+    std::fs::remove_dir_all(&scratch).unwrap();
+
+    assert_eq!(resolve_command(&commands, "team-skills:folder-probe"), Some("team-skills:folder-probe"));
+}

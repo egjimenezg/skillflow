@@ -24,7 +24,7 @@ pub mod history;
 mod publish;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::Utc;
@@ -34,6 +34,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
 use crate::accounts::Accounts;
+use crate::skills::{self, folders::SkillFoldersFile};
 use crate::{environment, github_cli, valid_repository};
 use history::{CompletedRun, RunHistoryFile, StartedBy};
 use apply::{ApplicationEvent, ApplyRequest};
@@ -197,7 +198,10 @@ pub async fn execute(
     send: &(dyn Fn(RunEvent) + Sync),
 ) -> (StepOutcome, Option<String>) {
     let cancelled = cancel.clone();
-    let outcome = run_workflow(request, data_dir, cancel, send).await;
+    let outcome = match skill_folder_plugins(app, data_dir) {
+        Ok(plugin_dirs) => run_workflow(request, data_dir, plugin_dirs, cancel, send).await,
+        Err(error) => Err(error),
+    };
     app.state::<ActiveRuns>().finish(&request.run_id);
     let ended = match outcome {
         Ok(head_sha) => {
@@ -370,17 +374,24 @@ pub fn cancel_workflow_run(run_id: String, runs: State<'_, ActiveRuns>) {
     runs.cancel(&run_id);
 }
 
+/// The plugins for the user's added skill folders, so their skills can run.
+fn skill_folder_plugins(app: &AppHandle, data_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let folders = app.state::<SkillFoldersFile>().read()?.folders;
+    skills::folders::plugin_directories(&folders, data_dir)
+}
+
 /// Returns the commit the run checked out, once every step succeeded.
 async fn run_workflow(
     request: &RunRequest,
     data_dir: &Path,
+    plugin_dirs: Vec<PathBuf>,
     mut cancel: watch::Receiver<bool>,
     send: &(dyn Fn(RunEvent) + Sync),
 ) -> Result<String, String> {
     let status = |message: &str| send(RunEvent::RunStatus { message: message.into() });
 
     status("Finding Claude Code…");
-    let tools = &environment::tools().await?;
+    let tools = &environment::Tools { plugin_dirs, ..environment::tools().await? };
 
     status("Fetching the pull request…");
     let credential_helper = github_cli::git_credential_helper().await?;
@@ -430,7 +441,7 @@ async fn run_workflow(
             }
             None => StepResult::failed(
                 format!(
-                    "Claude Code has no /{} command. Check that the skill is installed in ~/.claude/skills.",
+                    "Claude Code has no /{} command. Check that the skill is still in ~/.claude/skills, an enabled plugin or one of your skill folders.",
                     step.skill_name
                 ),
                 None,

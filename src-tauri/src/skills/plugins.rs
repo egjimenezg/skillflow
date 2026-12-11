@@ -158,7 +158,7 @@ fn manifest_skill_paths(manifest: Option<&Value>) -> Vec<String> {
 }
 
 /// The `SKILL.md` of each folder directly inside `directory`.
-fn skills_in(directory: &Path) -> Vec<PathBuf> {
+pub(super) fn skills_in(directory: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };

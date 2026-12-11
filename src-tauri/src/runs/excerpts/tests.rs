@@ -93,6 +93,7 @@ fn reads_excerpts_from_the_reviewed_commit_in_the_bare_repository() {
         claude: "claude".into(),
         git: "git".into(),
         path: std::env::var_os("PATH").unwrap_or_default(),
+        plugin_dirs: Vec::new(),
     };
     let excerpts = tauri::async_runtime::block_on(super::read(&tools, &data_dir, &request)).unwrap();
     std::fs::remove_dir_all(&data_dir).unwrap();

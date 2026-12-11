@@ -11,7 +11,7 @@
 //! data folder (`Watches`, mirrored by `Watch` in `src/lib/tauri/types.ts`).
 
 mod check;
-mod query;
+pub mod query;
 mod schedule;
 pub mod scheduler;
 mod selection;
