@@ -6,6 +6,11 @@
 //! user sees that draft, can edit the summary and every comment, and
 //! publishes exactly it as a "Comment" review, through the GitHub CLI's
 //! login. Nothing in it says which skill reported a finding.
+//!
+//! A finding's trace goes in as a Mermaid flowchart, which GitHub draws in
+//! comments (a box per file, a numbered node per step, the failing one in
+//! red), followed by the numbered steps as links, because GitHub doesn't let
+//! anyone click the diagram's nodes.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +23,8 @@ use crate::valid_repository;
 
 const MAX_FINDINGS: usize = 100;
 const MAX_BODY_LENGTH: usize = 60_000;
+/// The most of a step's note the diagram shows, in characters.
+const DIAGRAM_NOTE_LENGTH: usize = 100;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,7 +211,79 @@ impl LineLinks<'_> {
     }
 }
 
-/// The trace as a numbered list, each step linked to its line.
+/// The trace as a Mermaid flowchart, for a trace of two steps or more: a
+/// subgraph per file, in the order the trace reaches them, and the steps
+/// joined in the order the code runs, the last one marked as failing.
+pub fn trace_diagram(trace: &[TraceStep]) -> Option<String> {
+    if trace.len() < 2 {
+        return None;
+    }
+    let mut files: Vec<&str> = Vec::new();
+    for step in trace {
+        if !files.contains(&step.file.as_str()) {
+            files.push(&step.file);
+        }
+    }
+    let mut lines = vec!["flowchart TB".to_string()];
+    for (file_index, file) in files.iter().enumerate() {
+        lines.push(format!("  subgraph file{}[\"{}\"]", file_index + 1, mermaid_text(file)));
+        for (index, step) in trace.iter().enumerate().filter(|(_, step)| step.file == *file) {
+            lines.push(format!(
+                "    step{}[\"{} · line {}<br/>{}\"]",
+                index + 1,
+                index + 1,
+                step.line,
+                short_note(&step.note)
+            ));
+        }
+        lines.push("  end".to_string());
+    }
+    let path: Vec<String> = (1..=trace.len()).map(|number| format!("step{number}")).collect();
+    lines.push(format!("  {}", path.join(" --> ")));
+    lines.push("  classDef failing fill:#ffebe9,stroke:#cf222e,color:#82071e".to_string());
+    lines.push(format!("  class step{} failing", trace.len()));
+    Some(format!("```mermaid\n{}\n```", lines.join("\n")))
+}
+
+/// Text safe inside a quoted Mermaid label: characters Mermaid or HTML would
+/// read as syntax become numeric entity codes, and line breaks become spaces.
+fn mermaid_text(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '#' => safe.push_str("#35;"),
+            '"' => safe.push_str("#34;"),
+            '&' => safe.push_str("#38;"),
+            '<' => safe.push_str("#60;"),
+            '>' => safe.push_str("#62;"),
+            '`' => safe.push_str("#96;"),
+            '\n' | '\r' | '\t' => safe.push(' '),
+            other => safe.push(other),
+        }
+    }
+    safe
+}
+
+/// The note, cut at a word with "…" when it is long; Mermaid wraps it, and
+/// the list under the diagram has it whole.
+fn short_note(note: &str) -> String {
+    let mut kept = String::new();
+    for word in note.split_whitespace() {
+        let length = kept.chars().count() + word.chars().count() + usize::from(!kept.is_empty());
+        if length > DIAGRAM_NOTE_LENGTH {
+            kept.push('…');
+            break;
+        }
+        if !kept.is_empty() {
+            kept.push(' ');
+        }
+        kept.push_str(word);
+    }
+    mermaid_text(&kept)
+}
+
+/// The trace as a numbered list, each step linked to its line, under its
+/// diagram when it has one.
 fn trace_markdown(trace: &[TraceStep], links: &LineLinks) -> String {
     let steps: Vec<String> = trace
         .iter()
@@ -213,7 +292,10 @@ fn trace_markdown(trace: &[TraceStep], links: &LineLinks) -> String {
             format!("{}. [`{}:{}`]({}) {}", index + 1, step.file, step.line, links.to(&step.file, step.line), step.note.trim())
         })
         .collect();
-    format!("**How it happens**\n\n{}", steps.join("\n"))
+    match trace_diagram(trace) {
+        Some(diagram) => format!("**How it happens**\n\n{diagram}\n\n{}", steps.join("\n")),
+        None => format!("**How it happens**\n\n{}", steps.join("\n")),
+    }
 }
 
 pub fn comment_body(finding: &FindingToPublish, links: &LineLinks) -> String {

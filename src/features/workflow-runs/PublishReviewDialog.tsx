@@ -58,6 +58,7 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
     }
   }
 
+  const hasDiagram = Boolean(draft && [draft.body, ...draft.comments.map((comment) => comment.body)].some((text) => text.includes("```mermaid")));
   const titleOf = (findingId: string) => findings.find((finding) => finding.id === findingId)?.title ?? findingId;
 
   return (
@@ -69,6 +70,7 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
             <h3 id="publish-title">Review on #{pullRequest.number} by @{pullRequest.user.login}</h3>
             <p className="application-note">
               Posted as a &ldquo;Comment&rdquo; review (not an approval or a change request) with your GitHub CLI login.
+              {hasDiagram && <> A finding&rsquo;s <code>```mermaid</code> block shows on GitHub as a diagram of how the problem happens.</>}
             </p>
           </div>
           <button className="select-all-button" disabled={posting} onClick={onClose} type="button">Cancel</button>

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use super::{
-    comment_body, commentable_lines, draft, published_finding_ids, review_payload, validate_publish_request,
+    comment_body, commentable_lines, draft, published_finding_ids, review_payload, trace_diagram, validate_publish_request,
     DraftComment, DraftRequest, FindingToPublish, LineLinks, PublishRequest, ReviewDraft,
 };
 use crate::runs::findings::{Severity, SuggestedChange, TraceStep};
@@ -105,8 +105,7 @@ fn lists_the_trace_with_links_to_the_reviewed_commit() {
     let body = comment_body(&traced, &LineLinks { repository: "octo/app", commit: HEAD });
 
     assert!(body.contains(&format!(
-        "**How it happens**\n\n\
-         1. [`src/api.rs:4`](https://github.com/octo/app/blob/{HEAD}/src/api.rs#L4) Passes the request's items through.\n\
+        "1. [`src/api.rs:4`](https://github.com/octo/app/blob/{HEAD}/src/api.rs#L4) Passes the request's items through.\n\
          2. [`src/list.rs:11`](https://github.com/octo/app/blob/{HEAD}/src/list.rs#L11) Indexes them without a check."
     )), "{body}");
 }
@@ -157,4 +156,68 @@ fn refuses_a_review_github_would_reject() {
         validate_publish_request(&blank_comment),
         Err("The comment on src/list.rs:11 is empty. Write it, or publish without that finding.".to_string())
     );
+}
+
+#[test]
+fn draws_the_trace_as_a_mermaid_flowchart_with_a_box_per_file() {
+    let trace = vec![
+        TraceStep { file: "src/api.rs".into(), line: 4, note: "Passes the request's items through.".into() },
+        TraceStep { file: "src/list.rs".into(), line: 9, note: "Reads `items[0]` as \"first\" <T> & #1.".into() },
+        TraceStep { file: "src/api.rs".into(), line: 20, note: "Returns it.".into() },
+    ];
+
+    assert_eq!(
+        trace_diagram(&trace),
+        Some(
+            "```mermaid\n\
+             flowchart TB\n\
+             \x20 subgraph file1[\"src/api.rs\"]\n\
+             \x20   step1[\"1 · line 4<br/>Passes the request's items through.\"]\n\
+             \x20   step3[\"3 · line 20<br/>Returns it.\"]\n\
+             \x20 end\n\
+             \x20 subgraph file2[\"src/list.rs\"]\n\
+             \x20   step2[\"2 · line 9<br/>Reads #96;items[0]#96; as #34;first#34; #60;T#62; #38; #35;1.\"]\n\
+             \x20 end\n\
+             \x20 step1 --> step2 --> step3\n\
+             \x20 classDef failing fill:#ffebe9,stroke:#cf222e,color:#82071e\n\
+             \x20 class step3 failing\n\
+             ```"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn cuts_a_long_note_in_the_diagram_at_a_word() {
+    let note = format!("{} overflowing words", "word ".repeat(19));
+    let trace = vec![
+        TraceStep { file: "a.rs".into(), line: 1, note },
+        TraceStep { file: "a.rs".into(), line: 2, note: "Ends here.".into() },
+    ];
+
+    let diagram = trace_diagram(&trace).unwrap();
+
+    assert!(diagram.contains(&format!("step1[\"1 · line 1<br/>{}…\"]", "word ".repeat(19).trim_end())), "{diagram}");
+}
+
+#[test]
+fn a_one_step_trace_gets_no_diagram() {
+    let one = vec![TraceStep { file: "a.rs".into(), line: 1, note: "Fails.".into() }];
+
+    assert_eq!((trace_diagram(&one), trace_diagram(&[])), (None, None));
+}
+
+#[test]
+fn puts_the_diagram_above_the_linked_steps_in_a_comment() {
+    let mut traced = finding("a", "src/list.rs", 11);
+    traced.trace = vec![
+        TraceStep { file: "src/api.rs".into(), line: 4, note: "Passes the items through.".into() },
+        TraceStep { file: "src/list.rs".into(), line: 11, note: "Indexes them.".into() },
+    ];
+
+    let body = comment_body(&traced, &LineLinks { repository: "octo/app", commit: HEAD });
+
+    let diagram_at = body.find("```mermaid").unwrap();
+    let list_at = body.find("1. [`src/api.rs:4`]").unwrap();
+    assert!(body.find("**How it happens**").unwrap() < diagram_at && diagram_at < list_at, "{body}");
 }
