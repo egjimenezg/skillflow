@@ -35,7 +35,6 @@ deleted file mode 100644
 fn finding(id: &str, file: &str, line: u32) -> FindingToPublish {
     FindingToPublish {
         id: id.into(),
-        skill_name: "code-review".into(),
         severity: Severity::Important,
         category: "correctness".into(),
         title: "Indexes an empty list".into(),
@@ -91,8 +90,7 @@ fn writes_a_finding_as_markdown_with_its_suggested_change() {
     assert_eq!(
         comment_body(&with_change, &LineLinks { repository: "octo/app", commit: HEAD }),
         "**Indexes an empty list** · Important · correctness\n\nload() can return no items.\n\n\
-         **Suggested change:** Use first().\n\n```diff\n-    items[0]\n+    items.first()\n```\n\n\
-         <sub>Reported by the `code-review` skill.</sub>"
+         **Suggested change:** Use first().\n\n```diff\n-    items[0]\n+    items.first()\n```"
     );
 }
 
@@ -144,5 +142,19 @@ fn refuses_a_review_github_would_reject() {
         draft: ReviewDraft { commit_sha: HEAD.into(), body: " ".into(), comments: Vec::new(), summary_finding_ids: Vec::new() },
     };
 
+    let blank_comment = PublishRequest {
+        draft: ReviewDraft {
+            body: "1 finding.".into(),
+            comments: vec![DraftComment { finding_id: "a".into(), path: "src/list.rs".into(), line: 11, body: "\n ".into() }],
+            ..empty.draft.clone()
+        },
+        repository: empty.repository.clone(),
+        pull_number: empty.pull_number,
+    };
+
     assert_eq!(validate_publish_request(&empty), Err("The review is empty.".to_string()));
+    assert_eq!(
+        validate_publish_request(&blank_comment),
+        Err("The comment on src/list.rs:11 is empty. Write it, or publish without that finding.".to_string())
+    );
 }

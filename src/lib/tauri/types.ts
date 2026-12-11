@@ -179,7 +179,7 @@ export type DraftRequest = {
   baseRef: string;
   /** The commit the findings were reported on. */
   headSha: string;
-  findings: Pick<Finding, "id" | "skillName" | "severity" | "category" | "title" | "explanation" | "file" | "line" | "suggestedChange" | "trace">[];
+  findings: Pick<Finding, "id" | "severity" | "category" | "title" | "explanation" | "file" | "line" | "suggestedChange" | "trace">[];
 };
 
 /** A review exactly as it will be posted. Mirrors `publish::ReviewDraft`. */

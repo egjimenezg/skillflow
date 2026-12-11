@@ -3,8 +3,9 @@
 //! First a draft: each finding becomes a comment pinned to its file and line
 //! when that line is part of the pull request's diff (GitHub refuses inline
 //! comments anywhere else), and goes in the review's summary otherwise. The
-//! user sees that draft, can edit the summary, and publishes exactly it as a
-//! "Comment" review, through the GitHub CLI's login.
+//! user sees that draft, can edit the summary and every comment, and
+//! publishes exactly it as a "Comment" review, through the GitHub CLI's
+//! login. Nothing in it says which skill reported a finding.
 
 use std::collections::{HashMap, HashSet};
 
@@ -32,7 +33,6 @@ pub struct DraftRequest {
 #[serde(rename_all = "camelCase")]
 pub struct FindingToPublish {
     pub id: String,
-    pub skill_name: String,
     pub severity: Severity,
     pub category: String,
     pub title: String,
@@ -49,7 +49,8 @@ pub struct FindingToPublish {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewDraft {
     pub commit_sha: String,
-    /// The review's summary. The user may edit it before publishing.
+    /// The review's summary. The user may edit it, and each comment's body,
+    /// before publishing.
     pub body: String,
     pub comments: Vec<DraftComment>,
     /// Findings whose line isn't in the diff; they are written into `body`.
@@ -111,6 +112,9 @@ pub fn validate_publish_request(request: &PublishRequest) -> Result<(), String> 
     }
     if draft.comments.iter().any(|comment| comment.path.is_empty() || comment.path.starts_with('/') || comment.line == 0) {
         return Err("A comment in the review has no file or line.".into());
+    }
+    if let Some(comment) = draft.comments.iter().find(|comment| comment.body.trim().is_empty()) {
+        return Err(format!("The comment on {}:{} is empty. Write it, or publish without that finding.", comment.path, comment.line));
     }
     Ok(())
 }
@@ -228,7 +232,6 @@ pub fn comment_body(finding: &FindingToPublish, links: &LineLinks) -> String {
             body.push_str(&format!("\n\n```diff\n{}\n```", change.diff.trim_end()));
         }
     }
-    body.push_str(&format!("\n\n<sub>Reported by the `{}` skill.</sub>", finding.skill_name));
     body
 }
 
