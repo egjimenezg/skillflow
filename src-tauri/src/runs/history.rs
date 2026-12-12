@@ -6,8 +6,8 @@
 //! commit, so a watch retries a failed run once and then waits for the user
 //! (`watches::selection`). New commits start the count again.
 //!
-//! Only these records survive a restart. The runs themselves, with their
-//! findings, still live in the webview's memory.
+//! The runs themselves, with their findings, are saved by `saved_work.rs`,
+//! which keeps each pull request's latest run however it ended.
 
 use std::collections::BTreeMap;
 

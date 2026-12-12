@@ -67,7 +67,7 @@ describe("watchRunProgress", () => {
       watchRunProgress(started(), "octo/app", { [key]: liveRun("a newer run") }).noDetails,
       watchRunProgress(started({ state: "queued", startedAt: null }), "octo/app", {}).noDetails,
     ]).toEqual([
-      "Step details are only kept while Skillflow is open.",
+      "This run's step details weren't saved.",
       "A newer run of this pull request replaced it.",
       null,
     ]);

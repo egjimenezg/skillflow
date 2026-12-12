@@ -18,7 +18,7 @@
 
 mod apply;
 mod changes;
-mod checkers;
+pub mod checkers;
 mod checkout;
 mod claude;
 mod codex;
@@ -194,6 +194,11 @@ impl ActiveRuns {
         if let Ok(mut runs) = self.0.lock() {
             runs.remove(run_id);
         }
+    }
+
+    /// What is going now: runs, applications and double-checks.
+    pub fn ids(&self) -> Vec<String> {
+        self.0.lock().map(|runs| runs.keys().cloned().collect()).unwrap_or_default()
     }
 
     /// Whether Claude Code is working on the pull request (`owner/name#number`).

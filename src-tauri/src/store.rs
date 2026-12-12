@@ -1,4 +1,6 @@
 //! Settings that survive a restart, as JSON files in the app's data folder.
+//! The user's work, which is larger and changes often, is in a database
+//! instead (`saved_work.rs`).
 //!
 //! Each file is held in memory and written whole after every change: first to
 //! a temporary file next to it, then renamed over it, so a crash can't leave

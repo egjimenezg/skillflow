@@ -536,3 +536,20 @@ export type WatchRunStarted = {
 
 /** An event of a run a watch started (`watch-run-event`). */
 export type WatchRunEvent = { runId: string; pullRequest: string; event: RunEvent };
+
+/**
+ * What Skillflow kept from earlier launches (`saved_work::SavedWorkAtLaunch`).
+ * Rust stores graphs and runs as the JSON it was sent, so their types belong
+ * to the features that own them.
+ */
+export type SavedWork = {
+  /** By pull request, as `owner/name#number`. */
+  workflows: Record<string, { graph: unknown; templateId: string | null }>;
+  /** By pull request; `savedAt` is when the run last changed. */
+  runs: Record<string, { run: unknown; savedAt: string }>;
+  checker: Checker | null;
+  /** By account id. */
+  selectedRepositories: Record<string, string[]>;
+  /** Runs, applications and double-checks still going: only after the window was reloaded. */
+  activeIds: string[];
+};

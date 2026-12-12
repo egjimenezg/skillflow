@@ -22,8 +22,8 @@ const verdictHeadlines: Record<DoubleCheck["verdict"], string> = {
  * (Claude Code or Codex, whichever is installed), with the model and effort
  * they pick, reads the code at the reviewed commit and says whether the
  * problem is real. Shows the picker, the check while it runs, or what it
- * concluded with the lines that decide it. The choice is kept for the
- * session, so the next finding starts from it.
+ * concluded with the lines that decide it. The choice is kept, so
+ * the next finding starts from it.
  * @param blocker - Why it can't start now, if it can't.
  */
 export function DoubleCheckPanel({ check, repository, commit, blocker, onStart, onCancel }: {

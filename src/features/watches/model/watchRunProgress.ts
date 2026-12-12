@@ -30,9 +30,8 @@ function outcome(run: WorkflowRun): WatchRunState {
 
 /**
  * Joins a run a check started with its live state. Rust saves each run's
- * state, so that's what shows after a restart; the steps, their timing and
- * the findings come from the runs state, which keeps only the latest run of
- * each pull request and only while Skillflow is open.
+ * state; the steps, their timing and the findings come from the runs state,
+ * which keeps only the latest run of each pull request.
  */
 export function watchRunProgress(started: WatchStartedRun, repository: string, runs: WorkflowRunsState): WatchRunProgress {
   const latest = runs[`${repository}#${started.number}` as PullRequestKey];
@@ -46,7 +45,7 @@ export function watchRunProgress(started: WatchStartedRun, repository: string, r
 
   let noDetails: string | null = null;
   if (!run && state !== "queued" && state !== "needsInput") {
-    noDetails = latest ? "A newer run of this pull request replaced it." : "Step details are only kept while Skillflow is open.";
+    noDetails = latest ? "A newer run of this pull request replaced it." : "This run's step details weren't saved.";
   }
 
   return {

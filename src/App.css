@@ -678,3 +678,5 @@ input::placeholder { color: #a9abb0; }
 .checker-picker select { background: #fff; border: 1px solid #dededa; border-radius: 7px; color: #2b2d31; font-size: 11px; height: 28px; max-width: 170px; padding: 0 6px; }
 .checker-problem { flex-basis: 100%; margin: 0; }
 .checker-missing { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.opening-saved-work { align-items: center; color: #8a8d91; display: flex; font-size: 12px; gap: 8px; height: 100vh; justify-content: center; margin: 0; }
+.error-message p { margin: 4px 0 0; }

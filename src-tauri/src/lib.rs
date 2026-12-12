@@ -3,6 +3,7 @@ mod environment;
 mod github;
 mod github_cli;
 mod runs;
+mod saved_work;
 mod skills;
 mod store;
 mod templates;
@@ -19,6 +20,7 @@ use tauri_plugin_dialog::DialogExt;
 use accounts::{Accounts, Restoration, RestoredAccount, SavedAccount, SavedAccountsFile};
 use github::GitHubAccess;
 use runs::history::RunHistoryFile;
+use saved_work::SavedWorkDatabase;
 use skills::folders::SkillFoldersFile;
 use skills::Inventory;
 use templates::TemplatesFile;
@@ -262,6 +264,7 @@ pub fn run() {
             app.manage(TemplatesFile::load(data_dir.join("templates.json")));
             app.manage(RunHistoryFile::load(data_dir.join("run-history.json")));
             app.manage(SkillFoldersFile::load(data_dir.join("skill-folders.json")));
+            app.manage(SavedWorkDatabase::open(&data_dir.join("skillflow.db")));
             let watches = WatchesFile::load(data_dir.join("watches.json"));
             watches::interrupt_unfinished(&watches, Utc::now());
             app.manage(watches);
@@ -273,6 +276,11 @@ pub fn run() {
             connect_github_cli_account,
             disconnect_github_account,
             restore_github_accounts,
+            saved_work::read_saved_work,
+            saved_work::save_pull_request_workflow,
+            saved_work::save_workflow_run,
+            saved_work::save_checker_choice,
+            saved_work::save_selected_repositories,
             read_skill_inventory,
             add_skill_folder,
             remove_skill_folder,

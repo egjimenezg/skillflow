@@ -19,6 +19,9 @@ import { PullRequestRow } from "./features/pull-requests/PullRequestRow";
 import { countWithNewCommits, sinceRun } from "./features/pull-requests/sinceRun";
 import { PullRequestWorkspace, type WorkspaceTab } from "./features/pull-requests/PullRequestWorkspace";
 import { filterRepositories } from "./features/repositories/filters";
+import { useSaveChanges } from "./features/saved-work/hooks/useSaveChanges";
+import { useSavedWork } from "./features/saved-work/hooks/useSavedWork";
+import { SavedWorkProblems } from "./features/saved-work/SavedWorkProblems";
 import { SkillInventory } from "./features/skills/SkillInventory";
 import { useWatches } from "./features/watches/hooks/useWatches";
 import { WatchesPage } from "./features/watches/WatchesPage";
@@ -36,6 +39,7 @@ import {
   readPullRequest,
   restoreGitHubAccounts,
 } from "./lib/tauri/github";
+import { saveSelectedRepositories } from "./lib/tauri/savedWork";
 import type { ConnectionMethod, ConnectionResponse, PullRequest, SavedAccount } from "./lib/tauri/types";
 import "./App.css";
 
@@ -87,6 +91,15 @@ function App() {
   const [staleAccounts, setStaleAccounts] = useState<StaleAccount[]>([]);
   const [reconnecting, setReconnecting] = useState<StaleAccount | null>(null);
   const workflows = useWorkflows();
+  const { restored: { selectedRepositories: savedSelections }, save } = useSavedWork();
+
+  // An account that still needs reconnecting isn't here, so its saved selection stays.
+  const selections = useMemo(
+    () => Object.fromEntries(accounts.map((account) => [account.id, account.selectedRepositories])),
+    [accounts],
+  );
+  useSaveChanges(selections, (accountId, selected) =>
+    save(`selected repositories ${accountId}`, () => saveSelectedRepositories(Number(accountId), selected ?? [])));
   const { startedRuns, failures: watchFailures } = useWatches();
 
   // Accounts saved at earlier launches. Rust reconnects them once per launch,
@@ -96,7 +109,7 @@ function App() {
     restoreGitHubAccounts()
       .then((restored) => {
         if (cancelled) return;
-        const connected = restored.flatMap((entry) => entry.status === "connected" ? [connectedAccount(entry, [])] : []);
+        const connected = restored.flatMap((entry) => entry.status === "connected" ? [connectedAccount(entry, savedSelections[entry.account.id] ?? [])] : []);
         setStaleAccounts(restored.flatMap((entry) => entry.status === "needsReconnecting" ? [{ account: entry.account, reason: entry.reason }] : []));
         if (!connected.length) return;
         setAccounts((current) => [...current, ...connected.filter((account) => !current.some((existing) => existing.id === account.id))]);
@@ -109,7 +122,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [savedSelections]);
 
   const activeAccount = accounts.find((account) => account.id === activeAccountId) ?? null;
   const visibleRepositories = useMemo(
@@ -150,7 +163,9 @@ function App() {
     try {
       const result = await connect();
       const existing = accounts.find((account) => account.id === result.account.id);
-      const connected = connectedAccount(result, existing?.selectedRepositories ?? []);
+      const reconnected = staleAccounts.some((stale) => stale.account.id === result.account.id);
+      const savedSelection = reconnected ? savedSelections[result.account.id] : undefined;
+      const connected = connectedAccount(result, existing?.selectedRepositories ?? savedSelection ?? []);
       setStaleAccounts((current) => current.filter((stale) => stale.account.id !== connected.id));
       setReconnecting(null);
       setAccounts((current) => [...current.filter((account) => account.id !== connected.id), connected]);
@@ -366,6 +381,7 @@ function App() {
       </aside>
 
       <main className="main-content">
+        <SavedWorkProblems />
         <header className="page-header">
           {showingWorkflows
             ? <div><p className="eyebrow">LOCAL</p><h1>Workflows</h1><p className="page-description">Build workflows from your skills, to use in pull requests or run on a schedule.</p></div>

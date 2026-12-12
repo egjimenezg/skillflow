@@ -1,9 +1,12 @@
 import { createContext, useCallback, useMemo, useReducer, useState, type ReactNode } from "react";
 
 import { commandErrorMessage } from "../../lib/tauri/github";
+import { saveCheckerChoice, saveWorkflowRun } from "../../lib/tauri/savedWork";
 import type { ApplicationEvent, Checker, PullRequest, RunEvent } from "../../lib/tauri/types";
 import { doubleCheckFinding, startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
 import { pullRequestKey } from "../pull-requests/identity";
+import { useSaveChanges } from "../saved-work/hooks/useSaveChanges";
+import { useSavedWork } from "../saved-work/hooks/useSavedWork";
 import { executionOrder } from "../workflows/model/graph";
 import type { Workflow } from "../workflows/types";
 import {
@@ -47,13 +50,20 @@ function newApplication(findingIds: string[]): FindingApplication {
 }
 
 /**
- * Keeps the latest run of each pull request's workflow, in memory. Runs
- * execute in Rust (`src-tauri/src/runs.rs`); this provider starts them and
- * folds their streamed events into state.
+ * Keeps the latest run of each pull request's workflow. Runs execute in Rust
+ * (`src-tauri/src/runs.rs`); this provider starts them, folds their streamed
+ * events into state, and saves each run as it changes.
  */
 export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
-  const [runs, dispatch] = useReducer(workflowRunsReducer, {});
-  const [checker, setChecker] = useState<Checker | null>(null);
+  const { restored, save } = useSavedWork();
+  const [runs, dispatch] = useReducer(workflowRunsReducer, restored.runs);
+  useSaveChanges(runs, (key, run) => run && save(`run ${key}`, () => saveWorkflowRun(key, run)));
+
+  const [checker, rememberChecker] = useState(restored.checker);
+  const setChecker = useCallback((next: Checker) => {
+    rememberChecker(next);
+    save("checker", () => saveCheckerChoice(next));
+  }, [save]);
 
   const startRun = useCallback(({ pullRequest, accountId }: RunTarget, workflow: Workflow) => {
     const key = pullRequestKey(pullRequest);
@@ -134,7 +144,7 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({ runs, dispatch, startRun, applyFindings, doubleCheck, checker, setChecker }),
-    [runs, startRun, applyFindings, doubleCheck, checker],
+    [runs, startRun, applyFindings, doubleCheck, checker, setChecker],
   );
   return <WorkflowRunsContext.Provider value={value}>{children}</WorkflowRunsContext.Provider>;
 }

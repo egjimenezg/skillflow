@@ -26,6 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio = { version = "1", features = ["io-util", "macros", "process", "sync", "time"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 tauri-plugin-dialog = "2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
