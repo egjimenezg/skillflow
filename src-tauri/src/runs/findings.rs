@@ -194,8 +194,8 @@ pub fn report_schema() -> String {
                             "type": "string",
                             "description": "One or two lowercase words, such as correctness, security, performance or naming"
                         },
-                        "title": { "type": "string", "description": "One sentence naming the problem" },
-                        "explanation": { "type": "string", "description": "Why it is a problem and what goes wrong" },
+                        "title": { "type": "string", "description": "One sentence naming the problem. Wrap code in backticks: names of functions, classes, variables and files, and expressions." },
+                        "explanation": { "type": "string", "description": "Why it is a problem and what goes wrong. Wrap code in backticks: names of functions, classes, variables and files, and expressions, such as `average(totals)` or `order.total`." },
                         "file": { "type": "string", "description": "Path relative to the repository root" },
                         "line": { "type": "integer", "minimum": 0, "description": "Line in the pull request's version of the file, or 0 when it applies to the whole file" },
                         "suggestedChange": {
@@ -225,7 +225,7 @@ pub fn report_schema() -> String {
                                 "properties": {
                                     "file": { "type": "string", "description": "Path relative to the repository root" },
                                     "line": { "type": "integer", "minimum": 1, "description": "Line in the pull request's version of the file" },
-                                    "note": { "type": "string", "description": "One short sentence: what happens on this line" }
+                                    "note": { "type": "string", "description": "One short sentence: what happens on this line. Wrap code in backticks: names of functions, classes, variables and files, and expressions." }
                                 }
                             }
                         }

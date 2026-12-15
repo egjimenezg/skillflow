@@ -1,5 +1,6 @@
 import { ResumeCommand } from "./ResumeCommand";
 import type { RunStep, StepStatus } from "./types";
+import { RichText } from "../../components/RichText";
 
 const statusLabels: Record<StepStatus, string> = {
   waiting: "Waiting to run",
@@ -24,7 +25,7 @@ export function StepDetails({ step }: { step: RunStep }) {
         {statusLabels[step.status]}
         {step.costUsd !== null && <span> · {formatCost(step.costUsd)}</span>}
       </p>
-      {step.summary && <p className="inspector-value step-summary">{step.summary}</p>}
+      {step.summary && <p className="inspector-value step-summary"><RichText text={step.summary} /></p>}
       {step.sessionId && (
         <>
           <p className="inspector-label">Session</p>

@@ -217,7 +217,8 @@ const REPORT_PROMPT: &str = "Report every finding from your review above through
      (required, blocking, suggestion, nit): give each the severity that matches, and the word you used for it as its \
      label. For a finding about how the code behaves, include the steps that lead to it as its trace. If your review \
      gave an overall verdict, such as approve or request changes, report it as the verdict; otherwise leave the \
-     verdict null. Report an empty list if there were no findings.";
+     verdict null. In titles, explanations and notes, wrap code in backticks: names of functions, classes, variables \
+     and files, and expressions. Report an empty list if there were no findings.";
 
 fn turn_arguments(prompt: &str, kind: SkillKind, context: &StepContext) -> Vec<String> {
     let mut arguments = session_arguments(prompt, step_instructions(kind, context), STEP_BUDGET_USD);

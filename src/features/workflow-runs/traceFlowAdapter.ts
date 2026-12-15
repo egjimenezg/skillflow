@@ -1,17 +1,25 @@
 /**
  * Lays out a finding's trace as a read-only React Flow diagram: a column per
  * file, in the order the trace reaches them, and a row per step, so the path
- * reads top to bottom and shows each move from one file to another.
+ * reads top to bottom and shows each move from one file to another. Rows
+ * are as tall as their steps, so every note shows whole: the diagram is drawn
+ * at full size and scrolls, rather than shrinking to fit.
  */
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 
 import type { ShownTraceStep } from "./traceSteps";
 
-export const STEP_WIDTH = 200;
-const COLUMN_GAP = 34;
-const LANE_PADDING = 12;
+export const STEP_WIDTH = 260;
+const COLUMN_GAP = 40;
+export const LANE_PADDING = 12;
 const HEADER_HEIGHT = 40;
-export const ROW_HEIGHT = 112;
+/** The space between one step and the next, for the arrow. */
+const ROW_GAP = 30;
+/** A step's height, in pixels, until it has been drawn and measured. */
+export const UNMEASURED_STEP_HEIGHT = 96;
+
+/** Each drawn step's height in pixels, by its number in the trace. */
+export type StepHeights = ReadonlyMap<number, number>;
 
 export type TraceLane = { file: string; column: number };
 
@@ -22,6 +30,8 @@ export type TraceStepData = {
   /** The step's own line of code, once its excerpt has arrived. */
   code: string | null;
   failing: boolean;
+  /** Reports the step's drawn height, which places the rows below it. */
+  onMeasure: (number: number, height: number) => void;
 };
 
 export type TraceLaneData = { file: string; width: number; height: number };
@@ -45,32 +55,42 @@ export function sidesBetween(fromColumn: number, toColumn: number): Sides {
     : { sourceHandle: "left-out", targetHandle: "right-in" };
 }
 
-/** How tall the diagram is, in pixels, at full size. */
-export function traceDiagramHeight(stepCount: number) {
-  return HEADER_HEIGHT + stepCount * ROW_HEIGHT + LANE_PADDING;
+function heightOf(shown: ShownTraceStep, heights: StepHeights) {
+  return heights.get(shown.number) ?? UNMEASURED_STEP_HEIGHT;
 }
 
-/** How wide the diagram is, in pixels, at full size. */
+/** Where each step's row starts, in pixels from the top: one row per step, each as tall as its step. */
+export function rowTops(steps: ShownTraceStep[], heights: StepHeights) {
+  let top = HEADER_HEIGHT;
+  return steps.map((shown) => {
+    const rowTop = top;
+    top += heightOf(shown, heights) + ROW_GAP;
+    return rowTop;
+  });
+}
+
+/** How tall the diagram is, in pixels. */
+export function traceDiagramHeight(steps: ShownTraceStep[], heights: StepHeights) {
+  const last = steps.length - 1;
+  if (last < 0) return HEADER_HEIGHT + LANE_PADDING;
+  return rowTops(steps, heights)[last] + heightOf(steps[last], heights) + LANE_PADDING;
+}
+
+/** How wide the diagram is, in pixels. */
 export function traceDiagramWidth(laneCount: number) {
   return laneCount * STEP_WIDTH + Math.max(0, laneCount - 1) * COLUMN_GAP + LANE_PADDING * 2;
-}
-
-/**
- * How tall to make the diagram's box so that, scaled down to fit `available`
- * pixels of width (never up), the diagram fills it without empty bands.
- */
-export function fittedHeight(laneCount: number, stepCount: number, available: number, padding: number) {
-  const scale = Math.min(1, (available - padding * 2) / traceDiagramWidth(laneCount));
-  return Math.round(traceDiagramHeight(stepCount) * scale + padding * 2);
 }
 
 export function toTraceNodes(
   steps: ShownTraceStep[],
   codeAt: (step: ShownTraceStep) => string | null,
+  heights: StepHeights,
+  onMeasure: TraceStepData["onMeasure"],
 ): (TraceStepFlowNode | TraceLaneFlowNode)[] {
   const lanes = traceLanes(steps);
   const columnOf = new Map(lanes.map((lane) => [lane.file, lane.column]));
-  const laneHeight = traceDiagramHeight(steps.length);
+  const laneHeight = traceDiagramHeight(steps, heights);
+  const tops = rowTops(steps, heights);
   const laneNodes: TraceLaneFlowNode[] = lanes.map((lane) => ({
     id: `lane:${lane.file}`,
     type: "traceLane",
@@ -83,8 +103,8 @@ export function toTraceNodes(
   const stepNodes: TraceStepFlowNode[] = steps.map((shown, row) => ({
     id: `step:${shown.number}`,
     type: "traceStep",
-    position: { x: (columnOf.get(shown.step.file) ?? 0) * (STEP_WIDTH + COLUMN_GAP), y: HEADER_HEIGHT + row * ROW_HEIGHT },
-    data: { number: shown.number, line: shown.step.line, note: shown.step.note, code: codeAt(shown), failing: shown.failing },
+    position: { x: (columnOf.get(shown.step.file) ?? 0) * (STEP_WIDTH + COLUMN_GAP), y: tops[row] },
+    data: { number: shown.number, line: shown.step.line, note: shown.step.note, code: codeAt(shown), failing: shown.failing, onMeasure },
     draggable: false,
     selectable: false,
   }));

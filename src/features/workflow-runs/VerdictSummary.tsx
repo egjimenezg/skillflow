@@ -1,5 +1,6 @@
 import type { Finding, RunStep } from "./types";
 import { decisionLabels, runVerdict, severityCounts, severityLabels, verdictConflict } from "./verdict";
+import { RichText } from "../../components/RichText";
 
 /**
  * The run's verdict on the pull request, above its findings: the strictest
@@ -20,7 +21,7 @@ export function VerdictSummary({ steps, findings, running }: { steps: RunStep[];
     <section className={`panel verdict-summary ${verdict.decision}`} aria-label="Verdict">
       <div className="verdict-headline">
         <span className={`verdict-chip ${verdict.decision}`}>{decisionLabels[verdict.decision]}</span>
-        <p>{verdict.reason}</p>
+        <p><RichText text={verdict.reason} /></p>
         {counts.length > 0 && (
           <span className="severity-counts">
             {counts.map(({ severity, count }) => (

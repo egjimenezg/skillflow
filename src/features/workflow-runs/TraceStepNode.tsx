@@ -1,11 +1,30 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { useEffect, useRef } from "react";
 
+import { RichText } from "../../components/RichText";
 import type { TraceLaneFlowNode, TraceStepFlowNode } from "./traceFlowAdapter";
 
-/** One step of a finding's trace: its number, line, code and what happens there. */
+/**
+ * One step of a finding's trace: its number, line, code and what happens
+ * there, all of it, as tall as it needs. It reports its height, which places
+ * the rows below it.
+ */
 export function TraceStepNode({ data }: NodeProps<TraceStepFlowNode>) {
+  const box = useRef<HTMLDivElement>(null);
+  const { number, onMeasure } = data;
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    // offsetHeight ignores the viewport's zoom, which is what the layout counts in.
+    const report = () => onMeasure(number, element.offsetHeight);
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [number, onMeasure]);
+
   return (
-    <div className={`trace-node ${data.failing ? "failing" : ""}`} title={data.note}>
+    <div className={`trace-node ${data.failing ? "failing" : ""}`} ref={box}>
       <Handle className="trace-handle" id="top-in" position={Position.Top} type="target" />
       <Handle className="trace-handle" id="left-in" position={Position.Left} type="target" />
       <Handle className="trace-handle" id="right-in" position={Position.Right} type="target" />
@@ -17,8 +36,8 @@ export function TraceStepNode({ data }: NodeProps<TraceStepFlowNode>) {
         <span className="trace-node-line">line {data.line}</span>
         {data.failing && <span className="trace-node-flag">goes wrong here</span>}
       </div>
-      {data.code && <code className="trace-node-code" title={data.code}>{data.code}</code>}
-      <p className="trace-node-note">{data.note}</p>
+      {data.code && <code className="trace-node-code">{data.code}</code>}
+      <p className="trace-node-note"><RichText text={data.note} /></p>
     </div>
   );
 }

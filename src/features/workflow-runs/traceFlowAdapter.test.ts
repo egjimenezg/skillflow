@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fittedHeight, sidesBetween, toTraceEdges, traceDiagramHeight, traceDiagramWidth, traceLanes } from "./traceFlowAdapter";
+import { rowTops, sidesBetween, toTraceEdges, traceDiagramHeight, traceLanes, UNMEASURED_STEP_HEIGHT } from "./traceFlowAdapter";
 import type { ShownTraceStep } from "./traceSteps";
 
 function shown(number: number, file: string, failing = false): ShownTraceStep {
@@ -18,11 +18,14 @@ describe("trace diagram layout", () => {
     ]);
   });
 
-  it("makes the box as tall as the diagram once scaled to the width, never scaling up", () => {
-    const halfOfThreeColumns = traceDiagramWidth(3) / 2 + 20;
+  it("makes each row as tall as its step, and the diagram as tall as its rows", () => {
+    const steps = [shown(1, "api.ts"), shown(2, "store.ts"), shown(4, "api.ts", true)];
+    const heights = new Map([[1, 150], [4, 60]]);
 
-    expect([fittedHeight(1, 3, 2000, 10), fittedHeight(3, 4, halfOfThreeColumns, 10)])
-      .toEqual([traceDiagramHeight(3) + 20, Math.round(traceDiagramHeight(4) * 0.5) + 20]);
+    expect({ tops: rowTops(steps, heights), height: traceDiagramHeight(steps, heights) }).toEqual({
+      tops: [40, 40 + 150 + 30, 40 + 150 + 30 + UNMEASURED_STEP_HEIGHT + 30],
+      height: 40 + 150 + 30 + UNMEASURED_STEP_HEIGHT + 30 + 60 + 12,
+    });
   });
 
   it("goes down within a file and sideways to another", () => {

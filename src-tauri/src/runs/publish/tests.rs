@@ -176,7 +176,7 @@ fn draws_the_trace_as_a_mermaid_flowchart_with_a_box_per_file() {
              \x20   step3[\"3 · line 20<br/>Returns it.\"]\n\
              \x20 end\n\
              \x20 subgraph file2[\"src/list.rs\"]\n\
-             \x20   step2[\"2 · line 9<br/>Reads #96;items[0]#96; as #34;first#34; #60;T#62; #38; #35;1.\"]\n\
+             \x20   step2[\"2 · line 9<br/>Reads items[0] as #34;first#34; #60;T#62; #38; #35;1.\"]\n\
              \x20 end\n\
              \x20 step1 --> step2 --> step3\n\
              \x20 classDef failing fill:#ffebe9,stroke:#cf222e,color:#82071e\n\

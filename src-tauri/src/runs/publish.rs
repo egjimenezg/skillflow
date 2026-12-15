@@ -256,7 +256,8 @@ fn mermaid_text(text: &str) -> String {
             '&' => safe.push_str("#38;"),
             '<' => safe.push_str("#60;"),
             '>' => safe.push_str("#62;"),
-            '`' => safe.push_str("#96;"),
+            // Backticks only mark code, which a label can't set apart.
+            '`' => {}
             '\n' | '\r' | '\t' => safe.push(' '),
             other => safe.push(other),
         }

@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import { severityLabels, severityOrder } from "./verdict";
 import { VerdictSummary } from "./VerdictSummary";
+import { RichText } from "../../components/RichText";
 
 type DecisionFilter = "all" | "pending" | "fix" | "comment" | "later" | "rejected";
 
@@ -117,9 +118,9 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
         <span className="category-badge">{finding.category}</span>
         <span className="finding-source">from {finding.skillName}</span>
       </div>
-      <h3 id="finding-title">{finding.title}</h3>
+      <h3 id="finding-title"><RichText text={finding.title} /></h3>
       <code className="finding-location">{finding.file}:{finding.line}</code>
-      <p className="finding-explanation">{finding.explanation}</p>
+      <p className="finding-explanation"><RichText text={finding.explanation} /></p>
       <FindingCode commit={commit} finding={finding} key={finding.id} repository={repository} />
       <DoubleCheckPanel
         blocker={checkBlocker}
@@ -132,7 +133,7 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
       />
       {result && (
         <p className={`application-result ${result.addressed ? "addressed" : "not-addressed"}`}>
-          <strong>{result.addressed ? "Addressed by Claude Code:" : "Not addressed:"}</strong> {result.note}
+          <strong>{result.addressed ? "Addressed by Claude Code:" : "Not addressed:"}</strong> <RichText text={result.note} />
         </p>
       )}
       {publishedIn && (

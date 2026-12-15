@@ -6,6 +6,7 @@ import { useCheckerChoice } from "./hooks/useCheckerChoice";
 import { useCodeExcerpts } from "./hooks/useCodeExcerpts";
 import { useDoubleCheckAgents } from "./hooks/useDoubleCheckAgents";
 import type { Checker, CheckerOption, DoubleCheck, FindingCheck } from "./types";
+import { RichText } from "../../components/RichText";
 
 const verdictLabels: Record<DoubleCheck["verdict"], string> = {
   confirmed: "Confirmed", refuted: "Refuted", unsure: "Unsure",
@@ -174,12 +175,12 @@ function DoubleCheckResult({ result, by, repository, commit, againPicker }: {
         <span className={`check-verdict ${result.verdict}`}>{verdictLabels[result.verdict]}</span>
       </div>
       <p className="check-headline">{verdictHeadlines[result.verdict]}</p>
-      <p className="finding-explanation">{result.reasoning}</p>
+      <p className="finding-explanation"><RichText text={result.reasoning} /></p>
       {result.evidence.length > 0 && (
         <ol className="check-evidence">
           {result.evidence.map((step) => (
             <li key={`${step.file}:${step.line}`}>
-              <p className="trace-note">{step.note}</p>
+              <p className="trace-note"><RichText text={step.note} /></p>
               <code className="finding-location">{step.file}:{step.line}</code>
               {error ? <p className="excerpt-unavailable">{error}</p> : <CodeExcerptView excerpt={excerptAt(step)} />}
             </li>

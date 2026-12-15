@@ -331,7 +331,7 @@ input::placeholder { color: #a9abb0; }
 .finding-source { color: #94969a; font-size: 9px; margin-left: auto; }
 .finding-detail h3 { color: #25272c; font-size: 15px; line-height: 1.35; margin: 0 0 8px; }
 .finding-location { align-self: flex-start; background: #f4f4f5; border-radius: 4px; color: #5e6166; font-size: 10px; padding: 2px 6px; }
-.finding-explanation { color: #4d5055; font-size: 12px; line-height: 1.6; margin: 12px 0 0; }
+.finding-explanation { color: #3b3e43; font-size: 12.5px; line-height: 1.7; margin: 12px 0 0; max-width: 72ch; }
 .suggested-change .inspector-label { margin-top: 18px; }
 .suggestion-description { color: #6e7176; font-size: 11px; margin: 0 0 8px; }
 .diff-view { background: #1d1f23; border-radius: 9px; color: #c9ccd1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.6; margin: 0; overflow-x: auto; padding: 10px 0; }
@@ -587,11 +587,16 @@ input::placeholder { color: #a9abb0; }
 .skill-node.status-needsInput { border-color: #e0b24f; box-shadow: 0 0 0 2px #f6e2b4; }
 
 /* A finding's trace as a diagram */
-.trace-diagram { background: #fafaf8; border: 1px solid #ecece8; border-radius: 10px; margin: 6px 0 14px; min-height: 120px; }
+.trace-diagram { margin: 6px 0 14px; }
+.trace-diagram-scroll { background: #fafaf8; border: 1px solid #ecece8; border-radius: 10px; overflow: auto; overscroll-behavior: contain; }
+.trace-diagram-scroll:focus-visible { outline: 2px solid #9aa65a; outline-offset: 2px; }
+.trace-diagram-canvas { margin: 0 auto; }
+.trace-diagram-hint { align-items: baseline; color: #8a8d92; display: flex; flex-wrap: wrap; font-size: 10.5px; gap: 4px; margin: 6px 0 0; }
+.trace-diagram-hint .link-button { font-size: 10.5px; }
 .trace-lane { background: #f1f2ee; border: 1px dashed #dcddd6; border-radius: 10px; box-sizing: border-box; display: flex; flex-direction: column; padding: 8px 12px; pointer-events: none; }
 .trace-lane strong { color: #2b2d31; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trace-lane small { color: #8a8d92; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trace-node { background: #fff; border: 1px solid #d9dad5; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 5%); box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; width: 200px; }
+.trace-node { background: #fff; border: 1px solid #d9dad5; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 5%); box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; width: 260px; }
 .trace-node:hover { border-color: #9aa65a; }
 .trace-node.failing { background: #fff5f5; border-color: #d65c5c; box-shadow: 0 0 0 2px #f6d4d4; }
 .trace-node-heading { align-items: center; display: flex; gap: 6px; }
@@ -599,8 +604,8 @@ input::placeholder { color: #a9abb0; }
 .trace-node.failing .trace-node-number { background: #d65c5c; color: #fff; }
 .trace-node-line { color: #6b6e73; font-size: 10px; }
 .trace-node-flag { color: #b23b3b; font-size: 9.5px; font-weight: 700; margin-left: auto; text-transform: uppercase; }
-.trace-node-code { background: #f5f5f2; border-radius: 4px; color: #2b2d31; display: block; font-size: 9.5px; overflow: hidden; padding: 2px 5px; text-overflow: ellipsis; white-space: nowrap; }
-.trace-node-note { -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: #3b3d42; display: -webkit-box; font-size: 10.5px; line-height: 1.35; margin: 0; overflow: hidden; }
+.trace-node-code { background: #f5f5f2; border-radius: 4px; color: #2b2d31; display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; padding: 3px 6px; white-space: pre-wrap; }
+.trace-node-note { color: #3b3d42; font-size: 11px; line-height: 1.45; margin: 0; overflow-wrap: anywhere; }
 .trace-handle { opacity: 0; pointer-events: none; }
 .trace-edge .react-flow__edge-path { stroke: #a9ab9f; stroke-width: 1.5; }
 .trace-edge.failing .react-flow__edge-path { stroke: #d65c5c; }
@@ -680,3 +685,9 @@ input::placeholder { color: #a9abb0; }
 .checker-missing { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
 .opening-saved-work { align-items: center; color: #8a8d91; display: flex; font-size: 12px; gap: 8px; height: 100vh; justify-content: center; margin: 0; }
 .error-message p { margin: 4px 0 0; }
+/* Code set apart in a model's prose (RichText) */
+.rich-code { background: #f1f2ee; border: 1px solid #e6e7e1; border-radius: 4px; color: #3d4a12; font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88em; padding: 0 4px; white-space: break-spaces; }
+.rich-code.call { color: #6a3fa0; }
+.rich-code.path { background: #eef3fb; border-color: #dde6f4; color: #1f5f99; }
+.trace-node .rich-code { font-size: .9em; padding: 0 3px; }
+.finding-detail h3 .rich-code { font-size: .85em; }

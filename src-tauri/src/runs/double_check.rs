@@ -259,7 +259,7 @@ pub fn verdict_schema() -> String {
         "required": ["verdict", "reasoning", "evidence"],
         "properties": {
             "verdict": { "type": "string", "enum": ["confirmed", "refuted", "unsure"] },
-            "reasoning": { "type": "string", "description": "A few sentences: why the problem does or doesn't happen" },
+            "reasoning": { "type": "string", "description": "A few sentences: why the problem does or doesn't happen. Wrap code in backticks: names of functions, classes, variables and files, and expressions." },
             "evidence": {
                 "type": "array",
                 "maxItems": MAX_EVIDENCE,
@@ -270,7 +270,7 @@ pub fn verdict_schema() -> String {
                     "properties": {
                         "file": { "type": "string", "description": "Path relative to the repository root" },
                         "line": { "type": "integer", "minimum": 1 },
-                        "note": { "type": "string", "description": "One short sentence: what this line shows" }
+                        "note": { "type": "string", "description": "One short sentence: what this line shows. Wrap code in backticks: names of functions, classes, variables and files, and expressions." }
                     }
                 }
             }

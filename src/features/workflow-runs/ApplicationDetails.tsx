@@ -9,6 +9,7 @@ import { ResumeCommand } from "./ResumeCommand";
 import { checkoutSha } from "./runsReducer";
 import { formatCost } from "./StepDetails";
 import type { Finding, FindingApplication, PushedCommit, WorkflowRun } from "./types";
+import { RichText } from "../../components/RichText";
 
 const statusLabels: Record<FindingApplication["status"], string> = {
   running: "Applying",
@@ -109,7 +110,7 @@ export function ApplicationDetails({ application, findings, lastPush, pullReques
             {application.costUsd !== null && <span> · {formatCost(application.costUsd)}</span>}
           </h3>
           {running && application.statusMessage && <p className="inspector-value">{application.statusMessage}</p>}
-          {application.summary && <p className="inspector-value step-summary">{application.summary}</p>}
+          {application.summary && <p className="inspector-value step-summary"><RichText text={application.summary} /></p>}
         </div>
         {running && <button className="select-all-button" onClick={onCancel} type="button">Cancel</button>}
       </div>

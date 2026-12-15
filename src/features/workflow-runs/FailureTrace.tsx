@@ -4,6 +4,7 @@ import { CodeExcerptView } from "./CodeExcerptView";
 import { TraceDiagram } from "./TraceDiagram";
 import { hiddenStepsNote, shownTraceSteps } from "./traceSteps";
 import type { CodeExcerpt, TraceStep } from "./types";
+import { RichText } from "../../components/RichText";
 
 /**
  * How a finding's problem comes about: its trace as a diagram, a column per
@@ -36,7 +37,7 @@ export function FailureTrace({ trace, excerptAt }: {
             <li className={[failing ? "failing" : "", highlighted === number ? "highlighted" : ""].filter(Boolean).join(" ")} id={`trace-step-${number}`} key={number}>
               <span className="trace-marker" aria-hidden="true">{failing ? "✕" : number}</span>
               <div className="trace-step">
-                <p className="trace-note">{step.note}</p>
+                <p className="trace-note"><RichText text={step.note} /></p>
                 <code className="finding-location">{step.file}:{step.line}</code>
                 <CodeExcerptView excerpt={excerptAt(step)} failing={failing} />
               </div>
