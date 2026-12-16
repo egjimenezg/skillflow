@@ -11,16 +11,19 @@
 //! An approval is refused when the pull request has commits the run never
 //! reviewed ([`approval_blocker`]).
 //!
-//! A finding's trace goes in as numbered steps linked to their lines. The
-//! draft also offers each trace as a small Mermaid flowchart, which GitHub
-//! draws in comments; only the ones the user picks stay in the draft, and
-//! [`review_payload`] puts each above its finding's steps.
+//! A finding's trace goes in as numbered steps linked to their lines, each
+//! file named once. The draft also offers a Mermaid flowchart for each
+//! finding, which GitHub draws in comments: the diagram that explains the bug
+//! when the review gave one, otherwise its trace. Only the ones the user picks
+//! stay in the draft, and [`review_payload`] puts each above its finding's
+//! steps.
 
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::bug_diagram::{BugDiagram, NodeKind};
 use super::findings::{Decision, Severity, SuggestedChange, TraceStep};
 use super::{valid_branch_name, valid_commit};
 use crate::valid_repository;
@@ -55,6 +58,8 @@ pub struct FindingToPublish {
     pub suggested_change: Option<SuggestedChange>,
     #[serde(default)]
     pub trace: Vec<TraceStep>,
+    #[serde(default)]
+    pub diagram: Option<BugDiagram>,
 }
 
 /// What will be posted (`ReviewDraft` in `src/lib/tauri/types.ts`).
@@ -176,7 +181,7 @@ pub fn draft(request: &DraftRequest, pull_request_diff: &str) -> ReviewDraft {
             Some(DraftDiagram {
                 finding_id: finding.id.clone(),
                 location: location_of(finding),
-                mermaid: trace_diagram(&finding.trace)?,
+                mermaid: finding.diagram.as_ref().map(bug_flowchart).or_else(|| trace_diagram(&finding.trace))?,
             })
         })
         .collect();
@@ -261,8 +266,53 @@ pub struct LineLinks<'a> {
 
 impl LineLinks<'_> {
     fn to(&self, file: &str, line: u32) -> String {
-        format!("https://github.com/{}/blob/{}/{file}#L{line}", self.repository, self.commit)
+        format!("{}#L{line}", self.file(file))
     }
+
+    fn file(&self, file: &str) -> String {
+        format!("https://github.com/{}/blob/{}/{file}", self.repository, self.commit)
+    }
+}
+
+/// The diagram that explains a bug as a Mermaid flowchart, top to bottom:
+/// a shape per kind of box (a parallelogram where it starts, a diamond for a
+/// condition, a rounded box for a value), the branch on each arrow, and the
+/// failure in red. Ids are Skillflow's own, so the model's can't break the
+/// syntax.
+pub fn bug_flowchart(diagram: &BugDiagram) -> String {
+    let id_of = |node_id: &str| diagram.nodes.iter().position(|node| node.id == node_id).map(|index| format!("n{}", index + 1));
+    let mut lines = vec!["flowchart TD".to_string()];
+    for (index, node) in diagram.nodes.iter().enumerate() {
+        let label = short_note(&node.label);
+        let shape = match node.kind {
+            NodeKind::Input => format!("[/\"{label}\"/]"),
+            NodeKind::Decision => format!("{{\"{label}\"}}"),
+            NodeKind::State => format!("([\"{label}\"])"),
+            NodeKind::Step | NodeKind::Failure | NodeKind::Outcome => format!("[\"{label}\"]"),
+        };
+        lines.push(format!("  n{}{shape}", index + 1));
+    }
+    for edge in &diagram.edges {
+        let (Some(from), Some(to)) = (id_of(&edge.from), id_of(&edge.to)) else { continue };
+        match &edge.label {
+            Some(label) => lines.push(format!("  {from} -->|\"{}\"| {to}", short_note(label))),
+            None => lines.push(format!("  {from} --> {to}")),
+        }
+    }
+    let of_kind = |kind: NodeKind| -> Vec<String> {
+        diagram.nodes.iter().enumerate().filter(|(_, node)| node.kind == kind).map(|(index, _)| format!("n{}", index + 1)).collect()
+    };
+    for (kind, class, style) in [
+        (NodeKind::Failure, "failing", "fill:#ffebe9,stroke:#cf222e,color:#82071e"),
+        (NodeKind::Outcome, "outcome", "fill:#f6f8fa,stroke:#57606a,color:#24292f"),
+    ] {
+        let ids = of_kind(kind);
+        if !ids.is_empty() {
+            lines.push(format!("  classDef {class} {style}"));
+            lines.push(format!("  class {} {class}", ids.join(",")));
+        }
+    }
+    format!("```mermaid\n{}\n```", lines.join("\n"))
 }
 
 /// The trace as a small Mermaid flowchart, for a trace of two steps or more:
@@ -330,17 +380,21 @@ fn short_note(note: &str) -> String {
     mermaid_text(&kept)
 }
 
-/// The trace as a numbered list, each step linked to its line, under its
-/// diagram when it has one.
+/// The trace as a numbered list of notes, each led by a short link to its
+/// line. A file is named once, by its name linked to it (its whole path shows
+/// on hover), and again only when the trace moves to another one.
 fn trace_markdown(trace: &[TraceStep], links: &LineLinks) -> String {
-    let steps: Vec<String> = trace
-        .iter()
-        .enumerate()
-        .map(|(index, step)| {
-            format!("{}. [`{}:{}`]({}) {}", index + 1, step.file, step.line, links.to(&step.file, step.line), step.note.trim())
-        })
-        .collect();
-    format!("{TRACE_HEADING}{}", steps.join("\n"))
+    let mut text = TRACE_HEADING.trim_end().to_string();
+    let mut current_file: Option<&str> = None;
+    for (index, step) in trace.iter().enumerate() {
+        if current_file != Some(step.file.as_str()) {
+            let name = step.file.rsplit('/').next().unwrap_or(&step.file);
+            text.push_str(&format!("\n\nIn [`{name}`]({} \"{}\"):\n", links.file(&step.file), step.file.replace('"', "")));
+            current_file = Some(&step.file);
+        }
+        text.push_str(&format!("\n{}. [L{}]({}) {}", index + 1, step.line, links.to(&step.file, step.line), step.note.trim()));
+    }
+    text
 }
 
 pub fn comment_body(finding: &FindingToPublish, links: &LineLinks) -> String {

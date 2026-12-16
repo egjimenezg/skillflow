@@ -132,6 +132,34 @@ export type Finding = {
   suggestedChange: SuggestedChange | null;
   /** How the problem comes about, ending where it goes wrong; empty when the finding isn't about behaviour. */
   trace: TraceStep[];
+  /**
+   * The bug explained as a diagram, for findings about behaviour. Missing from
+   * findings saved before reviews reported one.
+   */
+  diagram?: BugDiagram | null;
+};
+
+/** A kind of box in a {@link BugDiagram}. Mirrors `bug_diagram::NodeKind`. */
+export type BugDiagramNodeKind = "input" | "step" | "decision" | "state" | "failure" | "outcome";
+
+/**
+ * A diagram that explains a bug to someone who hasn't read the code: where it
+ * starts, the conditions and the branch taken, the values that matter, where
+ * it goes wrong and what comes of it. Mirrors `bug_diagram::BugDiagram`.
+ */
+export type BugDiagram = {
+  nodes: {
+    id: string;
+    kind: BugDiagramNodeKind;
+    /** A few words. */
+    label: string;
+    detail: string | null;
+    /** Where in the code it happens, both or neither. */
+    file: string | null;
+    line: number | null;
+  }[];
+  /** `label` is the branch taken or what passes along, such as "no". */
+  edges: { from: string; to: string; label: string | null }[];
 };
 
 export type VerdictDecision = "approve" | "comment" | "requestChanges";
@@ -292,7 +320,7 @@ export type DraftRequest = {
   baseRef: string;
   /** The commit the findings were reported on. */
   headSha: string;
-  findings: Pick<Finding, "id" | "severity" | "category" | "title" | "explanation" | "file" | "line" | "suggestedChange" | "trace">[];
+  findings: Pick<Finding, "id" | "severity" | "category" | "title" | "explanation" | "file" | "line" | "suggestedChange" | "trace" | "diagram">[];
 };
 
 /** A review exactly as it will be posted. Mirrors `publish::ReviewDraft`. */

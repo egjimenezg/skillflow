@@ -12,10 +12,14 @@ import { RichText } from "../../components/RichText";
  * step where it goes wrong. Clicking a step in the diagram brings up its
  * code. Steps that point at lines the reviewed code doesn't have are left
  * out, and the note names them by their numbers in the whole trace.
+ *
+ * @param withDiagram - False when a diagram explaining the bug is already
+ * shown above, so the trace is only listed.
  */
-export function FailureTrace({ trace, excerptAt }: {
+export function FailureTrace({ trace, excerptAt, withDiagram }: {
   trace: TraceStep[];
   excerptAt: (step: TraceStep) => CodeExcerpt | undefined;
+  withDiagram: boolean;
 }) {
   // Until its excerpt arrives, a step is shown.
   const { shown, hiddenNumbers } = shownTraceSteps(trace, (step) => excerptAt(step)?.found !== false);
@@ -29,8 +33,8 @@ export function FailureTrace({ trace, excerptAt }: {
 
   return (
     <section className="failure-trace" aria-label="How it happens">
-      <p className="inspector-label">How it happens</p>
-      {shown.length > 1 && <TraceDiagram excerptAt={({ step }) => excerptAt(step)} onShowStep={showStep} steps={shown} />}
+      <p className="inspector-label">{withDiagram ? "How it happens" : "Step by step in the code"}</p>
+      {withDiagram && shown.length > 1 && <TraceDiagram excerptAt={({ step }) => excerptAt(step)} onShowStep={showStep} steps={shown} />}
       {shown.length > 0 && (
         <ol>
           {shown.map(({ step, number, failing }) => (

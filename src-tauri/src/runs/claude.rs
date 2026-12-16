@@ -215,7 +215,8 @@ pub fn report_arguments(session_id: &str, context: &StepContext) -> Vec<String> 
 const REPORT_PROMPT: &str = "Report every finding from your review above through the structured output tool, exactly \
      as you found them, with file paths relative to the repository root. Leave none out, whatever you called it \
      (required, blocking, suggestion, nit): give each the severity that matches, and the word you used for it as its \
-     label. For a finding about how the code behaves, include the steps that lead to it as its trace. If your review \
+     label. For a finding about how the code behaves, include the steps that lead to it as its trace, and a small \
+     diagram that explains how the bug happens to someone who hasn't read the code. If your review \
      gave an overall verdict, such as approve or request changes, report it as the verdict; otherwise leave the \
      verdict null. In titles, explanations and notes, wrap code in backticks: names of functions, classes, variables \
      and files, and expressions. Report an empty list if there were no findings.";

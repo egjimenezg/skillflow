@@ -594,11 +594,7 @@ input::placeholder { color: #a9abb0; }
 
 /* A finding's trace as a diagram */
 .trace-diagram { margin: 6px 0 14px; }
-.trace-diagram-scroll { background: #fafaf8; border: 1px solid #ecece8; border-radius: 10px; overflow: auto; overscroll-behavior: contain; }
-.trace-diagram-scroll:focus-visible { outline: 2px solid #9aa65a; outline-offset: 2px; }
-.trace-diagram-canvas { margin: 0 auto; }
 .trace-diagram-hint { align-items: baseline; color: #8a8d92; display: flex; flex-wrap: wrap; font-size: 10.5px; gap: 4px; margin: 6px 0 0; }
-.trace-diagram-hint .link-button { font-size: 10.5px; }
 .trace-lane { background: #f1f2ee; border: 1px dashed #dcddd6; border-radius: 10px; box-sizing: border-box; display: flex; flex-direction: column; padding: 8px 12px; pointer-events: none; }
 .trace-lane strong { color: #2b2d31; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trace-lane small { color: #8a8d92; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -722,3 +718,47 @@ input::placeholder { color: #a9abb0; }
 .rich-code.path { background: #eef3fb; border-color: #dde6f4; color: #1f5f99; }
 .trace-node .rich-code { font-size: .9em; padding: 0 3px; }
 .finding-detail h3 .rich-code { font-size: .85em; }
+
+.diagram-viewer { background: #fafaf8; border: 1px solid #ecece8; border-radius: 10px; overflow: hidden; position: relative; }
+.diagram-viewer .react-flow__pane { cursor: grab; }
+.diagram-viewer .react-flow__pane.dragging { cursor: grabbing; }
+.diagram-viewer.expanded { box-shadow: 0 20px 60px rgba(0,0,0,.25); inset: 28px; position: fixed; z-index: 60; }
+.diagram-viewer-backdrop { background: rgba(20, 21, 24, .45); inset: 0; position: fixed; z-index: 59; }
+.diagram-controls { align-items: flex-end; display: flex; flex-direction: column; gap: 8px; margin: 10px; opacity: .55; transition: opacity .15s; }
+.diagram-viewer:hover .diagram-controls, .diagram-controls:focus-within { opacity: 1; }
+.diagram-pad { display: grid; gap: 4px; grid-template-areas: ". up zoom-in" "left fit right" ". down zoom-out"; grid-template-columns: repeat(3, 28px); }
+.diagram-control { align-items: center; background: #fff; border: 1px solid #dededa; border-radius: 7px; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); color: #3b3d42; display: flex; font-size: 13px; height: 28px; justify-content: center; padding: 0; width: 28px; }
+.diagram-control:hover { background: #f4f4f1; }
+.diagram-control.up { grid-area: up; }
+.diagram-control.left { grid-area: left; }
+.diagram-control.fit { grid-area: fit; }
+.diagram-control.right { grid-area: right; }
+.diagram-control.down { grid-area: down; }
+.diagram-control.zoom-in { grid-area: zoom-in; }
+.diagram-control.zoom-out { grid-area: zoom-out; }
+
+.bug-diagram { margin: 6px 0 16px; }
+.bug-box { background: #fff; border: 1px solid #d9dad5; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 5%); box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px 8px; width: 210px; }
+.bug-box-kind { color: #8a8d92; font-size: 8.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.bug-box-label { color: #25272c; font-size: 12px; font-weight: 600; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+.bug-box-detail { color: #5e6065; font-size: 10.5px; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+.bug-box-location { color: #8a8d92; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
+.bug-box.kind-input { background: #eef4fd; border-color: #b9cdf0; }
+.bug-box.kind-input .bug-box-kind { color: #2f5fb8; }
+.bug-box.kind-decision { background: #fdf8ec; border-color: #e7c983; border-radius: 14px; padding: 8px 12px 10px; }
+.bug-box.kind-decision .bug-box-kind { color: #8b6a26; }
+.bug-box.kind-decision .bug-box-kind::before { content: "◆ "; }
+.bug-box.kind-state { background: #f5f2fc; border-color: #cfc4ec; border-style: dashed; }
+.bug-box.kind-state .bug-box-kind { color: #6a4fb0; }
+.bug-box.kind-failure { background: #fff5f5; border-color: #d65c5c; box-shadow: 0 0 0 2px #f6d4d4; }
+.bug-box.kind-failure .bug-box-kind { color: #b23b3b; }
+.bug-box.kind-outcome { background: #2b2d31; border-color: #2b2d31; }
+.bug-box.kind-outcome .bug-box-kind { color: #b8bbc1; }
+.bug-box.kind-outcome .bug-box-label { color: #fff; }
+.bug-box.kind-outcome .bug-box-detail, .bug-box.outcome .bug-box-location { color: #d4d6da; }
+.bug-box .rich-code { font-size: .9em; padding: 0 3px; }
+.bug-edge .react-flow__edge-path { stroke: #a9ab9f; stroke-width: 1.5; }
+.bug-edge.failing .react-flow__edge-path { stroke: #d65c5c; }
+.bug-edge .react-flow__edge-text { fill: #3b3d42; font-size: 10.5px; font-weight: 600; }
+.bug-edge .react-flow__edge-textbg { fill: #fff; stroke: #e3e3df; }
+

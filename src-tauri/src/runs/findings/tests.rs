@@ -43,6 +43,7 @@ fn attaches_the_step_identity_to_each_reported_finding() {
                 TraceStep { file: "main.py".into(), line: 4, note: "total = add(2, 3)".into() },
                 TraceStep { file: "calc.py".into(), line: 2, note: "returns a - b".into() },
             ],
+            diagram: None,
         }]
     );
 }
@@ -82,7 +83,7 @@ fn serializes_findings_with_the_webview_field_names() {
 
     assert_eq!(
         keys,
-        ["category", "explanation", "file", "id", "label", "line", "nodeId", "severity", "skillName", "suggestedChange", "title", "trace"]
+        ["category", "diagram", "explanation", "file", "id", "label", "line", "nodeId", "severity", "skillName", "suggestedChange", "title", "trace"]
     );
 }
 
@@ -92,7 +93,7 @@ fn schema_is_valid_json_requiring_every_finding_field() {
 
     assert_eq!(
         schema.pointer("/properties/findings/items/required"),
-        Some(&json!(["severity", "label", "category", "title", "explanation", "file", "line", "suggestedChange", "trace"]))
+        Some(&json!(["severity", "label", "category", "title", "explanation", "file", "line", "suggestedChange", "trace", "diagram"]))
     );
     assert_eq!(schema.pointer("/required"), Some(&json!(["verdict", "findings"])));
 }
@@ -189,4 +190,25 @@ fn a_verdict_without_a_reason_is_worked_out_instead() {
     let output = json!({ "verdict": { "decision": "approve", "reason": "  " }, "findings": [finding_of("important", Value::Null)] });
 
     assert_eq!(from_structured_output(&output, "r", "n", "s").unwrap().verdict.decision, Decision::RequestChanges);
+}
+
+#[test]
+fn keeps_the_diagram_explaining_the_bug_once_it_holds_together() {
+    let reported = |edges: Value| json!({ "findings": [{
+        "severity": "important", "category": "correctness", "title": "t", "explanation": "e",
+        "file": "a.rs", "line": 3, "suggestedChange": null, "trace": [],
+        "diagram": {
+            "nodes": [
+                { "id": "n1", "kind": "input", "label": "Call", "detail": null, "file": null, "line": null },
+                { "id": "n2", "kind": "failure", "label": "Panics", "detail": null, "file": "a.rs", "line": 3 }
+            ],
+            "edges": edges
+        }
+    }] });
+    let diagram_of = |output: Value| from_structured_output(&output, "r", "n", "s").unwrap().findings.remove(0).diagram;
+
+    let joined = diagram_of(reported(json!([{ "from": "n1", "to": "n2", "label": null }])));
+    let unjoined = diagram_of(reported(json!([{ "from": "n1", "to": "elsewhere", "label": null }])));
+
+    assert_eq!((joined.map(|diagram| diagram.nodes.len()), unjoined), (Some(2), None));
 }

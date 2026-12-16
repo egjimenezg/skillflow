@@ -9,6 +9,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::bug_diagram::{self, BugDiagram};
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -67,6 +69,8 @@ pub struct Finding {
     /// How the problem comes about, in the order the code runs, ending where
     /// it goes wrong. Empty for findings that aren't about behaviour.
     pub trace: Vec<TraceStep>,
+    /// The bug explained as a diagram, for findings about behaviour.
+    pub diagram: Option<BugDiagram>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -131,6 +135,8 @@ struct ReportedFinding {
     suggested_change: Option<SuggestedChange>,
     #[serde(default)]
     trace: Vec<TraceStep>,
+    #[serde(default)]
+    diagram: Option<BugDiagram>,
 }
 
 #[derive(Deserialize)]
@@ -175,7 +181,7 @@ pub fn report_schema() -> String {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["severity", "label", "category", "title", "explanation", "file", "line", "suggestedChange", "trace"],
+                    "required": ["severity", "label", "category", "title", "explanation", "file", "line", "suggestedChange", "trace", "diagram"],
                     "properties": {
                         "severity": {
                             "type": "string",
@@ -228,7 +234,8 @@ pub fn report_schema() -> String {
                                     "note": { "type": "string", "description": "One short sentence: what happens on this line. Wrap code in backticks: names of functions, classes, variables and files, and expressions." }
                                 }
                             }
-                        }
+                        },
+                        "diagram": bug_diagram::schema()
                     }
                 }
             }
@@ -264,6 +271,7 @@ pub fn from_structured_output(
             line: reported.line,
             suggested_change: reported.suggested_change,
             trace: usable_trace(reported.trace),
+            diagram: bug_diagram::usable(reported.diagram),
         })
         .collect();
     let verdict = match report.verdict.filter(|verdict| !verdict.reason.trim().is_empty()) {

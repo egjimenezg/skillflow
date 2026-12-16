@@ -1,8 +1,6 @@
-import "@xyflow/react/dist/style.css";
-
-import { ReactFlow } from "@xyflow/react";
 import { useCallback, useMemo, useState } from "react";
 
+import { DiagramViewer } from "../../components/DiagramViewer";
 import { useElementWidth } from "../../hooks/useElementWidth";
 
 import {
@@ -13,10 +11,11 @@ import { TraceLaneNode, TraceStepNode } from "./TraceStepNode";
 import type { CodeExcerpt } from "./types";
 
 const nodeTypes = { traceStep: TraceStepNode, traceLane: TraceLaneNode };
-/** Space around the diagram, in pixels. */
-const MARGIN = 12;
-/** Past this height in pixels, the diagram scrolls until it's expanded. */
-const COLLAPSED_HEIGHT = 640;
+/** Room around the diagram inside its box, in pixels. */
+const MARGIN = 24;
+/** The box opens no shorter or taller than this, in pixels; the diagram is fitted inside. */
+const MIN_HEIGHT = 200;
+const MAX_HEIGHT = 520;
 /** The widest a stacked step gets, in pixels; wider, a note gets hard to read. */
 const MAX_STACKED_STEP_WIDTH = 560;
 
@@ -24,10 +23,9 @@ const MAX_STACKED_STEP_WIDTH = 560;
  * A finding's trace as a diagram: a column per file and an arrow per step,
  * ending at the step where it goes wrong. When the files' columns don't fit
  * side by side, the steps are stacked in one column, each naming its file,
- * so the diagram reads top to bottom. It's drawn at full size, so every
- * note reads whole, and scrolls both ways when it's larger than its box; a
- * tall one can be expanded instead. Clicking a step shows its code in the
- * list below (`onShowStep`).
+ * so the diagram reads top to bottom. It sits in a box that can be panned,
+ * zoomed and opened over the whole window. Clicking a step shows its code in
+ * the list below (`onShowStep`).
  */
 export function TraceDiagram({ steps, excerptAt, onShowStep }: {
   steps: ShownTraceStep[];
@@ -35,7 +33,6 @@ export function TraceDiagram({ steps, excerptAt, onShowStep }: {
   onShowStep: (number: number) => void;
 }) {
   const [heights, setHeights] = useState<StepHeights>(new Map());
-  const [expanded, setExpanded] = useState(false);
   const measured = useCallback((number: number, height: number) => setHeights((current) =>
     current.get(number) === height ? current : new Map(current).set(number, height)), []);
 
@@ -55,58 +52,24 @@ export function TraceDiagram({ steps, excerptAt, onShowStep }: {
     };
     return { nodes: toTraceNodes(steps, codeAt, heights, measured, layout), edges: toTraceEdges(steps, layout.stacked) };
   }, [steps, excerptAt, heights, measured, layout]);
-  const width = layout.stacked ? traceDiagramWidth(1, layout.stepWidth) + MARGIN * 2 : columnsWidth;
-  const height = traceDiagramHeight(steps, heights, layout.stacked) + MARGIN * 2;
-  const tall = height > COLLAPSED_HEIGHT;
-  // macOS hides scrollbars until scrolling, so the note says what's out of view.
-  const wide = available !== null && width > available;
+  const naturalHeight = traceDiagramHeight(steps, heights, layout.stacked);
+  const naturalWidth = layout.stacked ? traceDiagramWidth(1, layout.stepWidth) : traceDiagramWidth(lanes.length);
+  const height = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, naturalHeight + MARGIN * 2));
 
   return (
-    <div className="trace-diagram">
-      <div
-        aria-label={layout.stacked ? "The trace as a diagram, one step under another" : "The trace as a diagram, a column per file"}
-        className="trace-diagram-scroll"
-        ref={measure}
-        role="img"
-        style={{ maxHeight: expanded ? undefined : COLLAPSED_HEIGHT }}
-        tabIndex={0}
-      >
-        <div className="trace-diagram-canvas" style={{ width, height }}>
-          <ReactFlow
-            edges={edges}
-            edgesFocusable={false}
-            elementsSelectable={false}
-            forceColorMode="light"
-            maxZoom={1}
-            minZoom={1}
-            nodeTypes={nodeTypes}
-            nodes={nodes}
-            nodesConnectable={false}
-            nodesDraggable={false}
-            nodesFocusable={false}
-            onNodeClick={(_, node) => node.type === "traceStep" && onShowStep(Number(node.id.slice("step:".length)))}
-            panOnDrag={false}
-            panOnScroll={false}
-            preventScrolling={false}
-            viewport={{ x: MARGIN + LANE_PADDING, y: MARGIN, zoom: 1 }}
-            zoomOnDoubleClick={false}
-            zoomOnPinch={false}
-            zoomOnScroll={false}
-          />
-        </div>
-      </div>
-      {(wide || tall || layout.stacked) && (
-        <p className="trace-diagram-hint">
-          {layout.stacked && <span>Its {lanes.length} files don&rsquo;t fit side by side, so each step names its file.</span>}
-          {wide && <span>Scroll sideways to see all {layout.stacked ? "of it" : `${lanes.length} files`}.</span>}
-          {tall && !expanded && <span>Scroll down for every step, or</span>}
-          {tall && (
-            <button className="link-button" onClick={() => setExpanded(!expanded)} type="button">
-              {expanded ? "collapse the diagram" : "expand the diagram"}
-            </button>
-          )}
-        </p>
-      )}
+    <div className="trace-diagram" ref={measure}>
+      <DiagramViewer
+        ariaLabel={layout.stacked ? "The trace as a diagram, one step under another" : "The trace as a diagram, a column per file"}
+        edges={edges}
+        footer={layout.stacked && (
+          <p className="trace-diagram-hint">Its {lanes.length} files don&rsquo;t fit side by side, so each step names its file.</p>
+        )}
+        height={height}
+        bounds={{ x: -LANE_PADDING, y: 0, width: naturalWidth, height: naturalHeight }}
+        nodeTypes={nodeTypes}
+        nodes={nodes}
+        onNodeClick={(node) => node.type === "traceStep" && onShowStep(Number(node.id.slice("step:".length)))}
+      />
     </div>
   );
 }

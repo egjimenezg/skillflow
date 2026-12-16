@@ -9,7 +9,7 @@ import type {
 import type { PullRequestKey, SkillKind } from "../workflows/types";
 
 export type {
-  ApplicationEvent, Checker, CheckerModel, CheckerOption, CodeExcerpt, DoubleCheck, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, StepQuestion, StepVerdict,
+  ApplicationEvent, BugDiagram, BugDiagramNodeKind, Checker, CheckerModel, CheckerOption, CodeExcerpt, DoubleCheck, Finding, FindingResult, FindingSeverity, PushedCommit, RunEvent, StepQuestion, StepVerdict,
   SuggestedChange, TraceStep, VerdictDecision,
 } from "../../lib/tauri/types";
 

@@ -3,10 +3,11 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use super::{
-    approval_blocker, comment_body, commentable_lines, draft, published_finding_ids, review_payload, trace_diagram,
+    approval_blocker, bug_flowchart, comment_body, commentable_lines, draft, published_finding_ids, review_payload, trace_diagram,
     validate_publish_request, DraftComment, DraftDiagram, DraftRequest, FindingToPublish, LineLinks, PublishRequest,
     ReviewDraft,
 };
+use crate::runs::bug_diagram::{BugDiagram, DiagramEdge, DiagramNode, NodeKind};
 use crate::runs::findings::{Decision, Severity, SuggestedChange, TraceStep};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -44,6 +45,7 @@ fn finding(id: &str, file: &str, line: u32) -> FindingToPublish {
         line,
         suggested_change: None,
         trace: Vec::new(),
+        diagram: None,
     }
 }
 
@@ -101,13 +103,18 @@ fn lists_the_trace_with_links_to_the_reviewed_commit() {
     traced.trace = vec![
         TraceStep { file: "src/api.rs".into(), line: 4, note: "Passes the request's items through.".into() },
         TraceStep { file: "src/list.rs".into(), line: 11, note: "Indexes them without a check.".into() },
+        TraceStep { file: "src/list.rs".into(), line: 12, note: "Returns nothing.".into() },
     ];
 
     let body = comment_body(&traced, &LineLinks { repository: "octo/app", commit: HEAD });
 
-    assert!(body.contains(&format!(
-        "1. [`src/api.rs:4`](https://github.com/octo/app/blob/{HEAD}/src/api.rs#L4) Passes the request's items through.\n\
-         2. [`src/list.rs:11`](https://github.com/octo/app/blob/{HEAD}/src/list.rs#L11) Indexes them without a check."
+    assert!(body.ends_with(&format!(
+        "**How it happens**\n\n\
+         In [`api.rs`](https://github.com/octo/app/blob/{HEAD}/src/api.rs \"src/api.rs\"):\n\n\
+         1. [L4](https://github.com/octo/app/blob/{HEAD}/src/api.rs#L4) Passes the request's items through.\n\n\
+         In [`list.rs`](https://github.com/octo/app/blob/{HEAD}/src/list.rs \"src/list.rs\"):\n\n\
+         2. [L11](https://github.com/octo/app/blob/{HEAD}/src/list.rs#L11) Indexes them without a check.\n\
+         3. [L12](https://github.com/octo/app/blob/{HEAD}/src/list.rs#L12) Returns nothing."
     )), "{body}");
 }
 
@@ -317,4 +324,60 @@ fn refuses_a_diagram_for_a_finding_not_in_the_review() {
     };
 
     assert_eq!(validate_publish_request(&review), Err("A diagram in the review belongs to no finding in it.".to_string()));
+}
+
+fn explained_bug() -> BugDiagram {
+    let node = |id: &str, kind, label: &str| DiagramNode { id: id.into(), kind, label: label.into(), detail: None, file: None, line: None };
+    BugDiagram {
+        nodes: vec![
+            node("start", NodeKind::Input, "GET /stats"),
+            node("any", NodeKind::Decision, "Any items?"),
+            node("empty", NodeKind::State, "`items` is []"),
+            node("crash", NodeKind::Failure, "Divides by 0"),
+            node("reply", NodeKind::Outcome, "500 to the client"),
+        ],
+        edges: vec![
+            DiagramEdge { from: "start".into(), to: "any".into(), label: None },
+            DiagramEdge { from: "any".into(), to: "empty".into(), label: Some("no".into()) },
+            DiagramEdge { from: "empty".into(), to: "crash".into(), label: None },
+            DiagramEdge { from: "crash".into(), to: "reply".into(), label: None },
+        ],
+    }
+}
+
+#[test]
+fn draws_the_explained_bug_with_a_shape_per_kind_and_the_branches_on_its_arrows() {
+    assert_eq!(
+        bug_flowchart(&explained_bug()),
+        "```mermaid\n\
+         flowchart TD\n\
+         \x20 n1[/\"GET /stats\"/]\n\
+         \x20 n2{\"Any items?\"}\n\
+         \x20 n3([\"items is []\"])\n\
+         \x20 n4[\"Divides by 0\"]\n\
+         \x20 n5[\"500 to the client\"]\n\
+         \x20 n1 --> n2\n\
+         \x20 n2 -->|\"no\"| n3\n\
+         \x20 n3 --> n4\n\
+         \x20 n4 --> n5\n\
+         \x20 classDef failing fill:#ffebe9,stroke:#cf222e,color:#82071e\n\
+         \x20 class n4 failing\n\
+         \x20 classDef outcome fill:#f6f8fa,stroke:#57606a,color:#24292f\n\
+         \x20 class n5 outcome\n\
+         ```"
+    );
+}
+
+#[test]
+fn offers_the_explained_bug_over_the_trace_when_the_review_gave_one() {
+    let mut explained = finding("a", "src/list.rs", 11);
+    explained.trace = vec![
+        TraceStep { file: "src/api.rs".into(), line: 4, note: "Passes the items through.".into() },
+        TraceStep { file: "src/list.rs".into(), line: 11, note: "Indexes them.".into() },
+    ];
+    explained.diagram = Some(explained_bug());
+
+    let review = draft(&request(vec![explained]), DIFF);
+
+    assert_eq!(review.diagrams.iter().map(|diagram| diagram.mermaid.clone()).collect::<Vec<_>>(), vec![bug_flowchart(&explained_bug())]);
 }

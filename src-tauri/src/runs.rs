@@ -17,6 +17,7 @@
 //! finishes every step is recorded in `history`.
 
 mod apply;
+mod bug_diagram;
 mod changes;
 pub mod checkers;
 mod checkout;

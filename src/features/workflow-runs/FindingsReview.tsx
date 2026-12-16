@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 
 import type { PublishedReview, PullRequest, PushedCommit } from "../../lib/tauri/types";
 import { ApplicationDetails } from "./ApplicationDetails";
+import { BugDiagramView } from "./BugDiagramView";
 import { CodeExcerptView } from "./CodeExcerptView";
 import { DiffView } from "./DiffView";
 import { DoubleCheckPanel } from "./DoubleCheckPanel";
@@ -70,21 +71,26 @@ function chipFor(review: FindingReview, result: FindingResult | undefined, publi
 }
 
 /**
- * Where the finding is in the reviewed code: its trace when the review gave
- * one, otherwise the lines around the finding itself.
+ * How the bug happens and where it is in the reviewed code: the diagram
+ * explaining it when the review gave one, then its trace (drawn too when
+ * there's no such diagram), otherwise the lines around the finding itself.
  */
 function FindingCode({ finding, repository, commit }: { finding: Finding; repository: string; commit: string | null }) {
   const locations = finding.trace.length ? finding.trace : finding.line > 0 ? [{ file: finding.file, line: finding.line }] : [];
   const { excerptAt, error } = useCodeExcerpts(repository, commit, locations);
+  const explained = finding.diagram ? <BugDiagramView diagram={finding.diagram} /> : null;
 
-  if (!locations.length) return null;
-  if (error) return <p className="excerpt-unavailable">{error}</p>;
-  if (finding.trace.length) return <FailureTrace excerptAt={excerptAt} trace={finding.trace} />;
+  if (!locations.length) return explained;
+  if (error) return <>{explained}<p className="excerpt-unavailable">{error}</p></>;
+  if (finding.trace.length) return <>{explained}<FailureTrace excerptAt={excerptAt} trace={finding.trace} withDiagram={!explained} /></>;
   return (
-    <section aria-label="Code">
-      <p className="inspector-label">Code</p>
-      <CodeExcerptView excerpt={excerptAt(locations[0])} failing />
-    </section>
+    <>
+      {explained}
+      <section aria-label="Code">
+        <p className="inspector-label">Code</p>
+        <CodeExcerptView excerpt={excerptAt(locations[0])} failing />
+      </section>
+    </>
   );
 }
 

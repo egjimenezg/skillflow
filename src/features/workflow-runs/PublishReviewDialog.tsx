@@ -55,8 +55,8 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
       repository: pullRequest.repository_full_name,
       baseRef: pullRequest.base.ref,
       headSha: run.headSha ?? "",
-      findings: findings.map(({ id, severity, category, title, explanation, file, line, suggestedChange, trace }) =>
-        ({ id, severity, category, title, explanation, file, line, suggestedChange, trace })),
+      findings: findings.map(({ id, severity, category, title, explanation, file, line, suggestedChange, trace, diagram }) =>
+        ({ id, severity, category, title, explanation, file, line, suggestedChange, trace, diagram: diagram ?? null })),
     })
       .then((drafted) => {
         if (!current) return;
@@ -99,7 +99,11 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
     else next.delete(findingId);
     return next;
   });
-  const stepCountOf = (findingId: string) => findings.find((finding) => finding.id === findingId)?.trace.length ?? 0;
+  /** What a finding's diagram shows: the bug explained, or else its trace's steps. */
+  const diagramWording = (findingId: string) => {
+    const finding = findings.find((each) => each.id === findingId);
+    return finding?.diagram ? "the diagram explaining it" : `a diagram of its ${finding?.trace.length ?? 0} steps`;
+  };
   const diagramToggle = (findingId: string, label: string) => (
     <label className="diagram-toggle">
       <input checked={keptDiagrams.has(findingId)} disabled={posting} onChange={(event) => toggleDiagram(findingId, event.target.checked)} type="checkbox" />
@@ -178,7 +182,7 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
               <div className="diagram-toggles">
                 {summaryDiagrams.map((diagram) => (
                   <div key={diagram.findingId}>
-                    {diagramToggle(diagram.findingId, `Add a diagram for ${diagram.location}: its ${stepCountOf(diagram.findingId)} steps`)}
+                    {diagramToggle(diagram.findingId, `Add ${diagramWording(diagram.findingId)} (${diagram.location})`)}
                   </div>
                 ))}
               </div>
@@ -199,7 +203,7 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
                         rows={Math.min(14, Math.max(4, (commentBodies[comment.findingId] ?? comment.body).split("\n").length + 1))}
                         value={commentBodies[comment.findingId] ?? comment.body}
                       />
-                      {diagramOf(comment.findingId) && diagramToggle(comment.findingId, `Add a diagram of its ${stepCountOf(comment.findingId)} steps`)}
+                      {diagramOf(comment.findingId) && diagramToggle(comment.findingId, `Add ${diagramWording(comment.findingId)}`)}
                     </li>
                   ))}
                 </ol>
