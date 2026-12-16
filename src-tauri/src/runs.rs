@@ -50,8 +50,7 @@ use changes::ChangesSinceRun;
 use checkers::CheckerOption;
 use double_check::{DoubleCheck, DoubleCheckRequest};
 use excerpts::{Excerpt, ExcerptRequest};
-use explain::ExplainRequest;
-use bug_diagram::BugDiagram;
+use explain::{Explained, ExplainRequest};
 use findings::Decision;
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepEnd, StepProgress, StepResult, StepTurn};
@@ -489,9 +488,10 @@ pub async fn double_check_finding(
 }
 
 /// Draws the diagram that explains a finding whose review gave none, with a
-/// short Claude Code session that has no tools. `cancel_workflow_run` stops it.
+/// short session of the agent the user chose, which reads nothing but its
+/// prompt. `cancel_workflow_run` stops it.
 #[tauri::command]
-pub async fn explain_finding(app: AppHandle, runs: State<'_, ActiveRuns>, request: ExplainRequest) -> Result<BugDiagram, String> {
+pub async fn explain_finding(app: AppHandle, runs: State<'_, ActiveRuns>, request: ExplainRequest) -> Result<Explained, String> {
     explain::validate(&request)?;
     let data_dir = data_dir(&app)?;
     let cancel = runs.register_apart(&request.explanation_id)?;

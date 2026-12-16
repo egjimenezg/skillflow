@@ -116,7 +116,7 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
   onPlan: (plan: FindingPlan) => void;
   onDoubleCheck: (checker: Checker) => void;
   onCancelCheck: (checkId: string) => void;
-  onExplain: (explanationId: string) => Promise<void>;
+  onExplain: (explanationId: string, checker: Checker) => Promise<unknown>;
 }) {
   const label = skillLabel(finding);
   return (
@@ -214,7 +214,7 @@ export function FindingsReview({
   onDoubleCheck: (finding: Finding, checker: Checker) => void;
   onCancelCheck: (checkId: string) => void;
   /** Draws the diagram explaining a finding whose review gave none; settles once it's kept. */
-  onExplain: (finding: Finding, explanationId: string) => Promise<void>;
+  onExplain: (finding: Finding, explanationId: string, checker: Checker) => Promise<unknown>;
 }) {
   const [filter, setFilter] = useState<DecisionFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -406,7 +406,7 @@ export function FindingsReview({
             checkBlocker={run.headSha ? null : "The run never checked the pull request out."}
             onDoubleCheck={(checker) => onDoubleCheck(selected, checker)}
             onCancelCheck={onCancelCheck}
-            onExplain={(explanationId) => onExplain(selected, explanationId)}
+            onExplain={(explanationId, checker) => onExplain(selected, explanationId, checker)}
           />
         ) : <div className="no-repositories"><h3>Select a finding</h3></div>}
       </section>

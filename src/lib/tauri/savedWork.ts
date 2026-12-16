@@ -21,8 +21,11 @@ export function saveWorkflowRun(pullRequest: string, run: object): Promise<void>
   return invoke("save_workflow_run", { pullRequest, run });
 }
 
-export function saveCheckerChoice(checker: Checker): Promise<void> {
-  return invoke("save_checker_choice", { checker });
+/** What an agent choice is for; each is remembered on its own (`saved_work::ChoiceFor`). */
+export type ChoiceFor = "doubleCheck" | "diagram";
+
+export function saveCheckerChoice(checker: Checker, purpose: ChoiceFor): Promise<void> {
+  return invoke("save_checker_choice", { checker, purpose });
 }
 
 export function saveSelectedRepositories(accountId: number, repositories: string[]): Promise<void> {

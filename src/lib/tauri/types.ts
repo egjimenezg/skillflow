@@ -583,6 +583,8 @@ export type SavedWork = {
   /** By pull request; `savedAt` is when the run last changed. */
   runs: Record<string, { run: unknown; savedAt: string }>;
   checker: Checker | null;
+  /** Who draws the diagram explaining a finding. */
+  diagramChecker: Checker | null;
   /** By account id. */
   selectedRepositories: Record<string, string[]>;
   /** Runs, applications and double-checks still going: only after the window was reloaded. */

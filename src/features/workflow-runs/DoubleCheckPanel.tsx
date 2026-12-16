@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 
-import { changeChecker, checkerLabel, offeredChecker, usableAgents } from "./checker";
+import { checkerLabel, offeredChecker } from "./checker";
+import { CheckerPicker } from "./CheckerPicker";
 import { CodeExcerptView } from "./CodeExcerptView";
 import { useCheckerChoice } from "./hooks/useCheckerChoice";
 import { useCodeExcerpts } from "./hooks/useCodeExcerpts";
 import { useDoubleCheckAgents } from "./hooks/useDoubleCheckAgents";
-import type { Checker, CheckerOption, DoubleCheck, FindingCheck } from "./types";
+import type { Checker, DoubleCheck, FindingCheck } from "./types";
 import { RichText } from "../../components/RichText";
 
 const verdictLabels: Record<DoubleCheck["verdict"], string> = {
@@ -37,7 +38,7 @@ export function DoubleCheckPanel({ check, repository, commit, blocker, onStart, 
   onCancel: (checkId: string) => void;
 }) {
   const { agents, error, reload } = useDoubleCheckAgents();
-  const { checker: chosen, setChecker } = useCheckerChoice();
+  const { checker: chosen, setChecker } = useCheckerChoice("doubleCheck");
   const checker = agents ? offeredChecker(agents, chosen) : null;
 
   const picker = (label: string) => (
@@ -49,6 +50,9 @@ export function DoubleCheckPanel({ check, repository, commit, blocker, onStart, 
       label={label}
       onChange={setChecker}
       onReload={reload}
+      startHint={checker?.agent === "codex"
+        ? "A fresh Codex session checks it at the reviewed commit, in its read-only sandbox. It counts against your Codex usage."
+        : "A fresh Claude Code session checks it at the reviewed commit, read-only. It costs up to $2."}
       onStart={() => {
         if (!checker) return;
         setChecker(checker);
@@ -90,70 +94,6 @@ export function DoubleCheckPanel({ check, repository, commit, blocker, onStart, 
   }
 
   return <DoubleCheckResult againPicker={picker("Check again")} by={by} commit={commit} repository={repository} result={check.result} />;
-}
-
-/** Agent, model and effort, then the button that starts the check. */
-function CheckerPicker({ agents, checker, error, blocker, label, onChange, onReload, onStart }: {
-  agents: CheckerOption[] | null;
-  checker: Checker | null;
-  error: string;
-  blocker: string | null;
-  label: string;
-  onChange: (checker: Checker) => void;
-  onReload: () => void;
-  onStart: () => void;
-}) {
-  if (error) {
-    return <p className="excerpt-unavailable">{error} <button className="link-button" onClick={onReload} type="button">Try again</button></p>;
-  }
-  if (!agents) return <p className="excerpt-unavailable"><span className="spinner dark" />Looking for Claude Code and Codex…</p>;
-  if (!checker) {
-    return (
-      <div className="checker-missing">
-        {agents.map((option) => <p className="excerpt-unavailable" key={option.agent}>{option.name}: {option.problem ?? "it offers no models."}</p>)}
-        <button className="link-button" onClick={onReload} type="button">Look again</button>
-      </div>
-    );
-  }
-
-  const option = agents.find((candidate) => candidate.agent === checker.agent);
-  const model = option?.models.find((candidate) => candidate.id === checker.model);
-  const change = (part: Partial<Checker>) => onChange(changeChecker(agents, checker, part));
-  const unusable = agents.filter((candidate) => !usableAgents([candidate]).length);
-  const startHint = blocker ?? (checker.agent === "claude"
-    ? "A fresh Claude Code session checks it at the reviewed commit, read-only. It costs up to $2."
-    : "A fresh Codex session checks it at the reviewed commit, in its read-only sandbox. It counts against your Codex usage.");
-
-  return (
-    <div className="checker-picker">
-      <label>
-        <span>Agent</span>
-        <select onChange={(event) => change({ agent: event.target.value as Checker["agent"] })} value={checker.agent}>
-          {agents.map((candidate) => (
-            <option disabled={!usableAgents([candidate]).length} key={candidate.agent} value={candidate.agent}>
-              {candidate.name}{candidate.installed ? "" : " (not installed)"}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <span>Model</span>
-        <select onChange={(event) => change({ model: event.target.value })} title={model?.description ?? undefined} value={checker.model}>
-          {option?.models.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-        </select>
-      </label>
-      <label>
-        <span>Effort</span>
-        <select onChange={(event) => change({ effort: event.target.value })} value={checker.effort}>
-          {model?.efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-        </select>
-      </label>
-      <button className="select-all-button" disabled={Boolean(blocker)} onClick={onStart} title={startHint} type="button">{label}</button>
-      {unusable.map((candidate) => candidate.installed && candidate.problem && (
-        <p className="excerpt-unavailable checker-problem" key={candidate.agent}>{candidate.name}: {candidate.problem}</p>
-      ))}
-    </div>
-  );
 }
 
 function DoubleCheckResult({ result, by, repository, commit, againPicker }: {

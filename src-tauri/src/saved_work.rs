@@ -23,7 +23,7 @@ use std::time::Duration;
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
@@ -35,6 +35,25 @@ use crate::valid_repository;
 const FORMAT: u32 = 1;
 
 const CHECKER: &str = "checker";
+const DIAGRAM_CHECKER: &str = "diagram_checker";
+
+/// What an agent choice is for: each is remembered on its own, so drawing
+/// can use a lighter model than double-checking.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChoiceFor {
+    DoubleCheck,
+    Diagram,
+}
+
+impl ChoiceFor {
+    fn preference(self) -> &'static str {
+        match self {
+            ChoiceFor::DoubleCheck => CHECKER,
+            ChoiceFor::Diagram => DIAGRAM_CHECKER,
+        }
+    }
+}
 
 const TABLES: &str = "
     CREATE TABLE workflows (
@@ -85,6 +104,8 @@ pub struct SavedWork {
     pub workflows: BTreeMap<String, SavedWorkflow>,
     pub runs: BTreeMap<String, SavedRun>,
     pub checker: Option<Checker>,
+    /// Who draws the diagram explaining a finding.
+    pub diagram_checker: Option<Checker>,
     /// By account id.
     pub selected_repositories: BTreeMap<i64, Vec<String>>,
 }
@@ -147,11 +168,15 @@ impl SavedWorkDatabase {
             work.selected_repositories.insert(account_id, parse(&repositories, "the selected repositories")?);
         }
 
-        let checker: Option<String> = connection
-            .query_row("SELECT value FROM preferences WHERE name = ?1", [CHECKER], |row| row.get(0))
-            .optional()
-            .map_err(unreadable)?;
-        work.checker = checker.map(|checker| parse(&checker, "the double-check choice")).transpose()?;
+        let preference = |name: &str, what: &str| -> Result<Option<Checker>, String> {
+            let value: Option<String> = connection
+                .query_row("SELECT value FROM preferences WHERE name = ?1", [name], |row| row.get(0))
+                .optional()
+                .map_err(unreadable)?;
+            value.map(|value| parse(&value, what)).transpose()
+        };
+        work.checker = preference(CHECKER, "the double-check choice")?;
+        work.diagram_checker = preference(DIAGRAM_CHECKER, "the choice of who draws diagrams")?;
         Ok(work)
     }
 
@@ -188,10 +213,10 @@ impl SavedWorkDatabase {
         Ok(())
     }
 
-    pub fn save_checker(&self, checker: &Checker) -> Result<(), String> {
+    pub fn save_checker(&self, purpose: ChoiceFor, checker: &Checker) -> Result<(), String> {
         checkers::validate(checker)?;
         self.connection()?
-            .execute("INSERT OR REPLACE INTO preferences (name, value) VALUES (?1, ?2)", params![CHECKER, to_json(checker)?])
+            .execute("INSERT OR REPLACE INTO preferences (name, value) VALUES (?1, ?2)", params![purpose.preference(), to_json(checker)?])
             .map_err(unsaved)?;
         Ok(())
     }
@@ -294,8 +319,8 @@ pub fn save_workflow_run(database: State<'_, SavedWorkDatabase>, pull_request: S
 }
 
 #[tauri::command(async)]
-pub fn save_checker_choice(database: State<'_, SavedWorkDatabase>, checker: Checker) -> Result<(), String> {
-    database.save_checker(&checker)
+pub fn save_checker_choice(database: State<'_, SavedWorkDatabase>, checker: Checker, purpose: ChoiceFor) -> Result<(), String> {
+    database.save_checker(purpose, &checker)
 }
 
 #[tauri::command(async)]

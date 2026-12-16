@@ -125,7 +125,7 @@ export function PullRequestWorkspace({ pullRequest, accountId, initialTab = "ski
           onCancelApply={cancel}
           onCancelCheck={cancel}
           onDoubleCheck={(finding, checker) => doubleCheck(pullRequest, run, finding, checker)}
-          onExplain={(finding, explanationId) => explain(pullRequest, run, finding, explanationId)}
+          onExplain={(finding, explanationId, checker) => explain(pullRequest, run, finding, explanationId, checker)}
           onDecide={decide}
           onPlan={planFinding}
           onPublished={(review) => recordPublished(run.id, review)}

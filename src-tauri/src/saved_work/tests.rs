@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 use serde_json::json;
 
-use super::{SavedWork, SavedWorkDatabase, SavedWorkflow, FORMAT};
+use super::{ChoiceFor, SavedWork, SavedWorkDatabase, SavedWorkflow, FORMAT};
 use crate::runs::checkers::{Agent, Checker};
 
 fn scratch(label: &str) -> PathBuf {
@@ -25,13 +25,15 @@ fn workflow(skill: &str) -> SavedWorkflow {
 fn gives_everything_back_after_reopening_with_only_the_latest_of_each() {
     let path = scratch("reopen");
     let checker = Checker { agent: Agent::Codex, model: "gpt-sol".into(), effort: "high".into() };
+    let drawer = Checker { agent: Agent::Claude, model: "haiku".into(), effort: "low".into() };
     {
         let database = SavedWorkDatabase::open(&path);
         database.save_workflow("octo/app#1", &workflow("lint")).unwrap();
         database.save_workflow("octo/app#1", &workflow("review")).unwrap();
         database.save_run("octo/app#1", &json!({ "id": "run-1" })).unwrap();
         database.save_run("octo/app#1", &json!({ "id": "run-2", "findings": [{ "title": "Niño's \"quote\"" }] })).unwrap();
-        database.save_checker(&checker).unwrap();
+        database.save_checker(ChoiceFor::DoubleCheck, &checker).unwrap();
+        database.save_checker(ChoiceFor::Diagram, &drawer).unwrap();
         database.save_selected_repositories(7, &["octo/app".into(), "octo/site".into()]).unwrap();
     }
 
@@ -42,7 +44,7 @@ fn gives_everything_back_after_reopening_with_only_the_latest_of_each() {
         work.runs.into_iter().map(|(pull_request, saved)| (pull_request, saved.run)).collect::<Vec<_>>(),
         [("octo/app#1".to_string(), json!({ "id": "run-2", "findings": [{ "title": "Niño's \"quote\"" }] }))]
     );
-    assert_eq!(work.checker, Some(checker));
+    assert_eq!((work.checker, work.diagram_checker), (Some(checker), Some(drawer)));
     assert_eq!(work.selected_repositories, BTreeMap::from([(7, vec!["octo/app".to_string(), "octo/site".to_string()])]));
 }
 

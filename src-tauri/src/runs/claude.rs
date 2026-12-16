@@ -333,14 +333,16 @@ fn application_instructions(context: &StepContext) -> String {
 }
 
 /// What a double-check is told about where it runs; Codex gets it at the top of its prompt.
+/// What a session drawing a finding's diagram is told about its setting.
+pub const EXPLANATION_SETTING: &str = "Skillflow is drawing a diagram that explains a bug a code review reported, so the \
+     user can see how it happens. Everything you need is in the prompt: don't read or run anything, and nobody can answer questions.";
+
 /// A session that draws a finding's diagram from what its prompt holds, with
 /// no tools at all, reporting it through `answer_schema`.
-pub fn explanation_arguments(prompt: &str, answer_schema: String) -> Vec<String> {
-    let instructions = "Skillflow is drawing a diagram that explains a bug a code review reported, so the user can see \
-         how it happens. Everything you need is in the prompt: you have no tools, and nobody can answer questions."
-        .to_string();
-    let mut arguments = session_arguments(prompt, instructions, EXPLANATION_BUDGET_USD);
+pub fn explanation_arguments(prompt: &str, answer_schema: String, checker: &Checker) -> Vec<String> {
+    let mut arguments = session_arguments(prompt, EXPLANATION_SETTING.to_string(), EXPLANATION_BUDGET_USD);
     arguments.extend(["--tools".into(), String::new(), "--json-schema".into(), answer_schema]);
+    arguments.extend(["--model".into(), checker.model.clone(), "--effort".into(), checker.effort.clone()]);
     arguments
 }
 

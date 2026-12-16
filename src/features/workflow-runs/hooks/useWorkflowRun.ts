@@ -31,20 +31,23 @@ export function useWorkflowRun(pullRequestKey: PullRequestKey) {
     recordPublished: (runId: string, review: PublishedReview) =>
       dispatch({ type: "reviewPublished", pullRequestKey, runId, review, publishedAt: new Date().toISOString() }),
     /**
-     * Has Claude Code draw the diagram explaining a finding whose review gave
-     * none, and keeps it with the finding. It's kept even if the finding's
-     * view closed meanwhile.
+     * Has the chosen agent draw the diagram explaining a finding whose review
+     * gave none, and keeps it with the finding. It's kept even if the
+     * finding's view closed meanwhile.
+     * @returns What drawing it took.
      * @throws With the reason when no diagram came, including a cancel
      * (`cancel` with the same `explanationId`).
      */
-    explain: async (pullRequest: PullRequest, run: WorkflowRun, finding: Finding, explanationId: string) => {
-      const diagram = await explainFinding({
+    explain: async (pullRequest: PullRequest, run: WorkflowRun, finding: Finding, explanationId: string, checker: Checker) => {
+      const explained = await explainFinding({
         explanationId,
         repository: pullRequest.repository_full_name,
         commit: run.headSha ?? "",
         finding: { title: finding.title, explanation: finding.explanation, file: finding.file, line: finding.line, trace: finding.trace },
+        checker,
       });
-      dispatch({ type: "findingExplained", pullRequestKey, runId: run.id, findingId: finding.id, diagram });
+      dispatch({ type: "findingExplained", pullRequestKey, runId: run.id, findingId: finding.id, diagram: explained.diagram });
+      return explained;
     },
     /** Records a commit pushed from the run's checkout, after `pushCheckout` succeeded. */
     recordPush: (runId: string, commit: PushedCommit) =>

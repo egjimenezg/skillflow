@@ -10,6 +10,8 @@ export type RestoredWork = {
   templateOrigins: Partial<Record<PullRequestKey, string>>;
   runs: WorkflowRunsState;
   checker: Checker | null;
+  /** Who draws the diagram explaining a finding. */
+  diagramChecker: Checker | null;
   /** By account id. */
   selectedRepositories: Record<string, string[]>;
 };

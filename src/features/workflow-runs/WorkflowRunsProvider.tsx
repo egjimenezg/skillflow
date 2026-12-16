@@ -1,7 +1,7 @@
 import { createContext, useCallback, useMemo, useReducer, useState, type ReactNode } from "react";
 
 import { commandErrorMessage } from "../../lib/tauri/github";
-import { saveCheckerChoice, saveWorkflowRun } from "../../lib/tauri/savedWork";
+import { saveCheckerChoice, saveWorkflowRun, type ChoiceFor } from "../../lib/tauri/savedWork";
 import type { ApplicationEvent, Checker, PullRequest, RunEvent } from "../../lib/tauri/types";
 import { doubleCheckFinding, startFindingApplication, startWorkflowRun } from "../../lib/tauri/workflowRuns";
 import { pullRequestKey } from "../pull-requests/identity";
@@ -23,9 +23,9 @@ export type WorkflowRunsContextValue = {
   startRun: (target: RunTarget, workflow: Workflow) => void;
   applyFindings: (pullRequest: PullRequest, run: WorkflowRun) => void;
   doubleCheck: (pullRequest: PullRequest, run: WorkflowRun, finding: Finding, checker: Checker) => void;
-  /** The agent, model and effort last chosen for double-checks; `null` until one is. */
-  checker: Checker | null;
-  setChecker: (checker: Checker) => void;
+  /** The agent, model and effort last chosen for each purpose; `null` until one is. */
+  choices: Record<ChoiceFor, Checker | null>;
+  choose: (purpose: ChoiceFor, checker: Checker) => void;
 };
 
 /** Read it through the hooks in `hooks/`, not directly. */
@@ -59,10 +59,13 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
   const [runs, dispatch] = useReducer(workflowRunsReducer, restored.runs);
   useSaveChanges(runs, (key, run) => run && save(`run ${key}`, () => saveWorkflowRun(key, run)));
 
-  const [checker, rememberChecker] = useState(restored.checker);
-  const setChecker = useCallback((next: Checker) => {
-    rememberChecker(next);
-    save("checker", () => saveCheckerChoice(next));
+  const [choices, rememberChoices] = useState<Record<ChoiceFor, Checker | null>>({
+    doubleCheck: restored.checker,
+    diagram: restored.diagramChecker,
+  });
+  const choose = useCallback((purpose: ChoiceFor, next: Checker) => {
+    rememberChoices((current) => ({ ...current, [purpose]: next }));
+    save(`${purpose} choice`, () => saveCheckerChoice(next, purpose));
   }, [save]);
 
   const startRun = useCallback(({ pullRequest, accountId }: RunTarget, workflow: Workflow) => {
@@ -143,8 +146,8 @@ export function WorkflowRunsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ runs, dispatch, startRun, applyFindings, doubleCheck, checker, setChecker }),
-    [runs, startRun, applyFindings, doubleCheck, checker, setChecker],
+    () => ({ runs, dispatch, startRun, applyFindings, doubleCheck, choices, choose }),
+    [runs, startRun, applyFindings, doubleCheck, choices, choose],
   );
   return <WorkflowRunsContext.Provider value={value}>{children}</WorkflowRunsContext.Provider>;
 }

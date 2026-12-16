@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
-  ApplicationEvent, ApplyRequest, BugDiagram, ChangesSinceRun, CheckerOption, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
+  ApplicationEvent, ApplyRequest, BugDiagram, Checker, ChangesSinceRun, CheckerOption, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
   Finding, PushedCommit, PushRequest, ReviewDraft, RunEvent, RunRequest, VerdictDecision,
 } from "./types";
 
@@ -77,15 +77,27 @@ export type ExplainRequest = {
   /** The commit the review saw. */
   commit: string;
   finding: Pick<Finding, "title" | "explanation" | "file" | "line" | "trace">;
+  /** Which agent, model and effort draw it. */
+  checker: Checker;
+};
+
+/** A drawn diagram and what drawing it took (`explain::Explained`). */
+export type ExplainedFinding = {
+  diagram: BugDiagram;
+  /** What Claude Code reports it cost; Codex reports none. */
+  costUsd: number | null;
+  /** The tokens Codex reports it used. */
+  tokens: number | null;
 };
 
 /**
- * Has a short Claude Code session with no tools draw the diagram that
- * explains a finding, from the finding and its code at the reviewed commit.
+ * Has a short session of the chosen agent draw the diagram that explains a
+ * finding, from the finding and its code at the reviewed commit, which are
+ * all it reads.
  * @throws When it can't start, is cancelled (`cancelWorkflowRun` with its
  * `explanationId`), stops at its budget, or its diagram doesn't hold together.
  */
-export async function explainFinding(request: ExplainRequest): Promise<BugDiagram> {
+export async function explainFinding(request: ExplainRequest): Promise<ExplainedFinding> {
   return invoke("explain_finding", { request });
 }
 

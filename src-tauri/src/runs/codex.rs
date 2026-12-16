@@ -28,6 +28,9 @@ pub fn exec_arguments(prompt: &str, worktree: &Path, model: &str, effort: &str, 
         "read-only",
         "--ephemeral",
         "--ignore-rules",
+        // A diagram is drawn in an empty folder; a double-check's worktree is a
+        // repository anyway. Neither can write, so the check adds nothing.
+        "--skip-git-repo-check",
         "--model",
         model,
         "--config",

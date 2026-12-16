@@ -48,8 +48,8 @@ fn returns_a_diagram_that_holds_together_and_explains_one_that_doesnt() {
     let unjoined = json!({ "diagram": { "nodes": [node("a", "input"), node("b", "failure")], "edges": [] } });
 
     assert_eq!(
-        (interpret(turn(joined)).map(|diagram| diagram.nodes.len()), interpret(turn(unjoined))),
-        (Ok(2), Err("Claude Code's diagram didn't hold together: its boxes weren't joined. Try again.".to_string()))
+        (interpret(turn(joined)).map(|explained| (explained.diagram.nodes.len(), explained.cost_usd)), interpret(turn(unjoined)).map(|_| ())),
+        (Ok((2, Some(0.1))), Err("Claude Code's diagram didn't hold together: its boxes weren't joined. Try again.".to_string()))
     );
 }
 
@@ -58,4 +58,19 @@ fn requires_a_diagram_in_the_answer() {
     let schema: serde_json::Value = serde_json::from_str(&answer_schema()).unwrap();
 
     assert_eq!((&schema["required"], &schema["properties"]["diagram"]["type"]), (&json!(["diagram"]), &json!("object")));
+}
+
+#[test]
+fn reads_codex_s_answer_with_the_tokens_it_used_and_says_why_none_came() {
+    use crate::runs::codex::CodexSession;
+    let session = |failure: Option<&str>| CodexSession { cancelled: false, failure: failure.map(String::from), tokens: Some(900), stderr: String::new() };
+    let answer = r#"{"diagram":{"nodes":[{"id":"a","kind":"input","label":"a","detail":null,"file":null,"line":null},{"id":"b","kind":"failure","label":"b","detail":null,"file":null,"line":null}],"edges":[{"from":"a","to":"b","label":null}]}}"#;
+
+    assert_eq!(
+        (
+            super::interpret_codex(session(None), Some(answer.into())).map(|explained| (explained.diagram.nodes.len(), explained.tokens)),
+            super::interpret_codex(session(Some("model not found")), None).map(|_| ()),
+        ),
+        (Ok((2, Some(900))), Err("Codex stopped without a diagram: model not found".to_string()))
+    );
 }

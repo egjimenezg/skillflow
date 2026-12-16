@@ -16,7 +16,7 @@ fn runs_codex_read_only_with_the_chosen_model_and_effort_and_the_prompt_last() {
     assert_eq!(
         arguments.iter().map(|argument| argument.to_string_lossy().into_owned()).collect::<Vec<_>>(),
         [
-            "exec", "--json", "--sandbox", "read-only", "--ephemeral", "--ignore-rules", "--model", "gpt-sol",
+            "exec", "--json", "--sandbox", "read-only", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--model", "gpt-sol",
             "--config", "model_reasoning_effort=\"high\"", "--config", "approval_policy=\"never\"",
             "--output-schema", "/data/schema.json", "--output-last-message", "/data/answer.json",
             "--cd", "/data/check-1", "--", "--check this",
