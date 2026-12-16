@@ -299,7 +299,13 @@ input::placeholder { color: #a9abb0; }
 .findings-toolbar { border-bottom: 1px solid #ecece8; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
 .findings-toolbar .filter-tabs { flex-wrap: wrap; }
 .findings-toolbar .filter-tabs button { font-size: 11px; padding: 6px 8px; }
-.bulk-actions { display: flex; gap: 6px; }
+.bulk-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; }
+.bulk-actions .select-all-button.primary:not(:disabled) { background: #222429; border-color: #222429; color: #fff; }
+.ticked-count { color: #2b2d31; font-size: 11px; font-weight: 700; margin-right: 2px; }
+.finding-check { accent-color: #4f5b16; cursor: pointer; flex: none; height: 14px; margin: 0; width: 14px; }
+.finding-row-wrap { align-items: center; display: grid; grid-template-columns: auto minmax(0, 1fr); padding-left: 12px; }
+.finding-row-wrap.ticked { background: #f7faeb; }
+.finding-row-wrap .finding-row { padding-left: 10px; }
 .bulk-actions .select-all-button { height: 28px; }
 .select-all-button:disabled { cursor: not-allowed; opacity: .45; }
 .findings-list { max-height: 520px; overflow-y: auto; padding-bottom: 6px; }

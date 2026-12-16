@@ -225,6 +225,24 @@ describe("workflowRunsReducer", () => {
     });
   });
 
+  it("accepts findings published straight from the list, whatever their triage was", () => {
+    const state = workflowRunsReducer(
+      stateWithRun({
+        findings: [finding, secondFinding],
+        reviews: { [finding.id]: { decision: "pending", plan: "later" }, [secondFinding.id]: { decision: "rejected", plan: "later" } },
+      }),
+      {
+        type: "reviewPublished", pullRequestKey, runId: "run-1", publishedAt: "2026-12-02T11:00:00Z",
+        review: { findingIds: [finding.id, secondFinding.id], url: "https://github.com/octo/app/pull/7#pullrequestreview-2", decision: "comment" },
+      },
+    );
+
+    expect(state[pullRequestKey]!.reviews).toEqual({
+      [finding.id]: { decision: "accepted", plan: "later" },
+      [secondFinding.id]: { decision: "accepted", plan: "later" },
+    });
+  });
+
   it("moves the checkout to a pushed commit", () => {
     const commit = { commitSha: "b".repeat(40), url: "https://github.com/octo/app/commit/bbb" };
     const state = workflowRunsReducer(

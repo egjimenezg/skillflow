@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import type { PublishedReview, PullRequest, PushedCommit } from "../../lib/tauri/types";
 import { ApplicationDetails } from "./ApplicationDetails";
@@ -7,6 +7,7 @@ import { CodeExcerptView } from "./CodeExcerptView";
 import { DiffView } from "./DiffView";
 import { DoubleCheckPanel } from "./DoubleCheckPanel";
 import { FailureTrace } from "./FailureTrace";
+import { clickFinding, toggleAllShown, type FindingSelection } from "./findingSelection";
 import { useCodeExcerpts } from "./hooks/useCodeExcerpts";
 import { PublishReviewDialog } from "./PublishReviewDialog";
 import { checkoutSha, pendingReview, plannedFindings } from "./runsReducer";
@@ -173,9 +174,13 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
   );
 }
 
+const nothingTicked: FindingSelection = new Set();
+
 /**
  * Lets the user triage each finding of the latest run, then have Claude Code
  * fix the ones planned for a fix, or publish the others for the author.
+ * Findings can be ticked in the list (shift-click for a range) to triage or
+ * publish several at once; clicking a row only shows that finding.
  */
 export function FindingsReview({
   pullRequest, run, running, applying, onDecide, onPlan, onApply, onCancelApply, onPublished, onPushed, onDoubleCheck, onCancelCheck,
@@ -195,7 +200,14 @@ export function FindingsReview({
 }) {
   const [filter, setFilter] = useState<DecisionFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [publishing, setPublishing] = useState(false);
+  /** The findings the open review preview publishes; `null` while it's closed. */
+  const [publishing, setPublishing] = useState<Finding[] | null>(null);
+  // Kept with its run's id, so a new run starts with nothing ticked.
+  const [selection, setSelection] = useState<{ runId: string; ids: FindingSelection }>({ runId: run.id, ids: nothingTicked });
+  const ticked = selection.runId === run.id ? selection.ids : nothingTicked;
+  const setTicked = (ids: FindingSelection) => setSelection({ runId: run.id, ids });
+  /** The finding whose box was clicked last, where a shift-click's range starts. */
+  const anchor = useRef<string | null>(null);
 
   const reviewOf = (id: string) => run.reviews[id] ?? pendingReview;
   const resultOf = (id: string) => run.application?.results[id];
@@ -205,6 +217,23 @@ export function FindingsReview({
   const groups = groupBySkill(visibleFindings);
   const selected = run.findings.find((finding) => finding.id === selectedId) ?? groups[0]?.[1].findings[0] ?? null;
   const visiblePendingIds = visibleFindings.filter((finding) => reviewOf(finding.id).decision === "pending").map((finding) => finding.id);
+  const shownIds = groups.flatMap(([, group]) => group.findings.map((finding) => finding.id));
+  const tickedFindings = run.findings.filter((finding) => ticked.has(finding.id));
+  const tickedIds = tickedFindings.map((finding) => finding.id);
+  const allShownTicked = shownIds.length > 0 && shownIds.every((id) => ticked.has(id));
+  const someShownTicked = shownIds.some((id) => ticked.has(id));
+  const tickFinding = (id: string, range: boolean) => {
+    setTicked(clickFinding(ticked, shownIds, id, { range, anchor: anchor.current }));
+    anchor.current = id;
+  };
+  const acceptTicked = () => {
+    const notAccepted = tickedIds.filter((id) => reviewOf(id).decision !== "accepted");
+    if (notAccepted.length) onDecide(notAccepted, "accepted");
+  };
+  const planTicked = (findingPlan: FindingPlan) => {
+    acceptTicked();
+    for (const id of tickedIds) onPlan(id, findingPlan);
+  };
   const reviewSteps = run.steps.filter((step) => step.kind === "review");
 
   const busy = running ? "Wait for the run to finish."
@@ -226,7 +255,7 @@ export function FindingsReview({
   const verdict = (
     <VerdictSummary
       findings={run.findings}
-      onReview={() => setPublishing(true)}
+      onReview={() => setPublishing(toComment)}
       published={run.lastPublishedReview}
       reviewBlocker={busy}
       running={running}
@@ -235,11 +264,12 @@ export function FindingsReview({
   );
   const publishDialog = publishing && (
     <PublishReviewDialog
-      findings={toComment}
-      onClose={() => setPublishing(false)}
+      findings={publishing}
+      onClose={() => setPublishing(null)}
       onPublished={(review) => {
         onPublished(review);
-        setPublishing(false);
+        setTicked(new Set([...ticked].filter((id) => !review.findingIds.includes(id))));
+        setPublishing(null);
       }}
       pullRequest={pullRequest}
       run={run}
@@ -272,8 +302,42 @@ export function FindingsReview({
             ))}
           </div>
           <div className="bulk-actions">
-            <button className="select-all-button" disabled={!visiblePendingIds.length} onClick={() => onDecide(visiblePendingIds, "accepted")} type="button">Accept {visiblePendingIds.length} pending</button>
-            <button className="select-all-button" disabled={!visiblePendingIds.length} onClick={() => onDecide(visiblePendingIds, "rejected")} type="button">Reject {visiblePendingIds.length} pending</button>
+            <input
+              aria-label={allShownTicked ? "Untick every finding shown" : "Tick every finding shown"}
+              checked={allShownTicked}
+              className="finding-check"
+              disabled={!shownIds.length}
+              onChange={() => setTicked(toggleAllShown(ticked, shownIds))}
+              ref={(box) => {
+                if (box) box.indeterminate = someShownTicked && !allShownTicked;
+              }}
+              title={allShownTicked ? "Untick every finding shown" : "Tick every finding shown"}
+              type="checkbox"
+            />
+            {tickedIds.length ? (
+              <>
+                <span className="ticked-count">{tickedIds.length} selected</span>
+                <button className="select-all-button" onClick={acceptTicked} type="button">Accept</button>
+                <button className="select-all-button" onClick={() => onDecide(tickedIds, "rejected")} type="button">Reject</button>
+                <button className="select-all-button" onClick={() => planTicked("fix")} type="button">Fix with Claude</button>
+                <button className="select-all-button" onClick={() => planTicked("comment")} type="button">Comment for author</button>
+                <button
+                  className="select-all-button primary"
+                  disabled={Boolean(busy)}
+                  onClick={() => setPublishing(tickedFindings)}
+                  title={busy ?? "Preview the review of the selected findings before anything is posted."}
+                  type="button"
+                >
+                  Publish {tickedIds.length}…
+                </button>
+                <button className="link-button" onClick={() => setTicked(nothingTicked)} type="button">Clear</button>
+              </>
+            ) : (
+              <>
+                <button className="select-all-button" disabled={!visiblePendingIds.length} onClick={() => onDecide(visiblePendingIds, "accepted")} type="button">Accept {visiblePendingIds.length} pending</button>
+                <button className="select-all-button" disabled={!visiblePendingIds.length} onClick={() => onDecide(visiblePendingIds, "rejected")} type="button">Reject {visiblePendingIds.length} pending</button>
+              </>
+            )}
           </div>
         </div>
         <div className="findings-list">
@@ -284,14 +348,24 @@ export function FindingsReview({
                 const review = reviewOf(finding.id);
                 const chip = chipFor(review, resultOf(finding.id), Boolean(run.publishedIn[finding.id]));
                 return (
-                  <button aria-current={selected?.id === finding.id} className={`finding-row ${selected?.id === finding.id ? "selected" : ""} ${review.decision}`} key={finding.id} onClick={() => setSelectedId(finding.id)} type="button">
-                    <span className={`severity-dot ${finding.severity}`} title={[severityLabels[finding.severity], skillLabel(finding)].filter(Boolean).join(" · ")} />
-                    <span className="finding-row-text">
-                      <strong>{finding.title}</strong>
-                      <small>{finding.file}:{finding.line}</small>
-                    </span>
-                    <span className={`decision-chip ${chip.className}`}>{chip.label}</span>
-                  </button>
+                  <div className={`finding-row-wrap ${ticked.has(finding.id) ? "ticked" : ""}`} key={finding.id}>
+                    <input
+                      aria-label={`Select ${finding.title}`}
+                      checked={ticked.has(finding.id)}
+                      className="finding-check"
+                      // A checkbox's change comes from a click, which says whether shift was held.
+                      onChange={(event) => tickFinding(finding.id, (event.nativeEvent as MouseEvent).shiftKey === true)}
+                      type="checkbox"
+                    />
+                    <button aria-current={selected?.id === finding.id} className={`finding-row ${selected?.id === finding.id ? "selected" : ""} ${review.decision}`} onClick={() => setSelectedId(finding.id)} type="button">
+                      <span className={`severity-dot ${finding.severity}`} title={[severityLabels[finding.severity], skillLabel(finding)].filter(Boolean).join(" · ")} />
+                      <span className="finding-row-text">
+                        <strong>{finding.title}</strong>
+                        <small>{finding.file}:{finding.line}</small>
+                      </span>
+                      <span className={`decision-chip ${chip.className}`}>{chip.label}</span>
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -327,7 +401,7 @@ export function FindingsReview({
           <button
             className="load-button"
             disabled={Boolean(publishBlocker)}
-            onClick={() => setPublishing(true)}
+            onClick={() => setPublishing(toComment)}
             title={publishBlocker ?? "Preview the review before anything is posted."}
             type="button"
           >

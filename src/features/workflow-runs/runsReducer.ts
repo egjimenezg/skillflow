@@ -221,9 +221,11 @@ export function workflowRunsReducer(state: WorkflowRunsState, action: WorkflowRu
     case "reviewPublished": {
       if (state[action.pullRequestKey]?.id !== action.runId) return state;
       const { findingIds, url, decision } = action.review;
+      // Publishing a finding accepts it, whatever its triage was: the user chose to post it.
+      const published: FindingReview = { decision: "accepted", plan: "later" };
       return updateRun(state, action.pullRequestKey, (run) => ({
         ...run,
-        reviews: planAll(run.reviews, findingIds, "later"),
+        reviews: { ...run.reviews, ...Object.fromEntries(findingIds.map((id) => [id, published])) },
         publishedIn: { ...run.publishedIn, ...Object.fromEntries(findingIds.map((id) => [id, url])) },
         lastPublishedReview: { decision, url, publishedAt: action.publishedAt },
       }));
