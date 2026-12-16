@@ -63,22 +63,31 @@ pub struct BugDiagram {
     pub edges: Vec<DiagramEdge>,
 }
 
-/// The schema of a finding's `diagram`, which is null for findings that
-/// aren't about how the code behaves.
-pub fn schema() -> Value {
-    let nullable_string = json!({ "anyOf": [{ "type": "null" }, { "type": "string" }] });
-    json!({
-        "description": "A small diagram that explains how the bug happens to someone who hasn't read the code, so they get \
+/// What the diagram should show, for the model drawing it.
+const GUIDANCE: &str = "A small diagram that explains how the bug happens to someone who hasn't read the code, so they get \
             it at a glance. Boxes by kind: input (where it starts, such as a request or a call), decision (a condition; \
             label its outgoing edges with the branch taken, such as yes or no), state (a value that matters at that \
             point, such as `items` is empty), step (what the code does), failure (where it goes wrong) and outcome (what \
             the user or system ends up with, such as a 500 response). Show the path that leads to the bug, plus the \
             branch that would have avoided it when that helps. 3 to 10 nodes. Labels are a few words; put anything \
-            longer in detail, one short sentence. Wrap code in backticks. Give file and line when one place in the code \
-            does it, else null. null when the finding isn't about how the code behaves, such as naming or style.",
-        "anyOf": [
-            { "type": "null" },
+            longer in detail, one short sentence. Interpret the code rather than quote it: say what a line does and why it \
+    matters, in plain words. Wrap code in backticks. Give file and line when one place in the code does it, else null.";
+
+/// The schema of a finding's `diagram` in a review's report, which is null
+/// for findings that aren't about how the code behaves.
+pub fn schema() -> Value {
+    json!({
+        "description": format!("{GUIDANCE} null when the finding isn't about how the code behaves, such as naming or style."),
+        "anyOf": [{ "type": "null" }, object_schema()]
+    })
+}
+
+/// The schema of a diagram that must be given.
+pub fn object_schema() -> Value {
+    let nullable_string = json!({ "anyOf": [{ "type": "null" }, { "type": "string" }] });
+    json!(
             {
+                "description": GUIDANCE,
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["nodes", "edges"],
@@ -116,8 +125,7 @@ pub fn schema() -> Value {
                     }
                 }
             }
-        ]
-    })
+    )
 }
 
 /// The diagram as Skillflow can draw it, or `None` when too little of it

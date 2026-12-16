@@ -37,8 +37,6 @@ export type TraceStepData = {
   number: number;
   line: number;
   note: string;
-  /** The step's own line of code, once its excerpt has arrived. */
-  code: string | null;
   failing: boolean;
   /** The step's file, named in the step itself when there's no file column to say it. */
   file: string | null;
@@ -100,7 +98,6 @@ export function traceDiagramWidth(columns: number, stepWidth = STEP_WIDTH) {
 
 export function toTraceNodes(
   steps: ShownTraceStep[],
-  codeAt: (step: ShownTraceStep) => string | null,
   heights: StepHeights,
   onMeasure: TraceStepData["onMeasure"],
   layout: TraceLayout = COLUMNS,
@@ -127,7 +124,6 @@ export function toTraceNodes(
       number: shown.number,
       line: shown.step.line,
       note: shown.step.note,
-      code: codeAt(shown),
       failing: shown.failing,
       file: stacked ? shown.step.file : null,
       width: stepWidth,

@@ -1,8 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
-  ApplicationEvent, ApplyRequest, ChangesSinceRun, CheckerOption, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
-  PushedCommit, PushRequest, ReviewDraft, RunEvent, RunRequest, VerdictDecision,
+  ApplicationEvent, ApplyRequest, BugDiagram, ChangesSinceRun, CheckerOption, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
+  Finding, PushedCommit, PushRequest, ReviewDraft, RunEvent, RunRequest, VerdictDecision,
 } from "./types";
 
 /**
@@ -67,6 +67,26 @@ export async function doubleCheckFinding(request: DoubleCheckRequest, onActivity
   const channel = new Channel<string>();
   channel.onmessage = onActivity;
   return invoke("double_check_finding", { request, onActivity: channel });
+}
+
+/** Mirrors `explain::ExplainRequest`. */
+export type ExplainRequest = {
+  /** Identifies the session, so `cancelWorkflowRun` can stop it. */
+  explanationId: string;
+  repository: string;
+  /** The commit the review saw. */
+  commit: string;
+  finding: Pick<Finding, "title" | "explanation" | "file" | "line" | "trace">;
+};
+
+/**
+ * Has a short Claude Code session with no tools draw the diagram that
+ * explains a finding, from the finding and its code at the reviewed commit.
+ * @throws When it can't start, is cancelled (`cancelWorkflowRun` with its
+ * `explanationId`), stops at its budget, or its diagram doesn't hold together.
+ */
+export async function explainFinding(request: ExplainRequest): Promise<BugDiagram> {
+  return invoke("explain_finding", { request });
 }
 
 /**

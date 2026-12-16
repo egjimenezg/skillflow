@@ -25,6 +25,8 @@ use super::{RunStepRequest, SkillKind, StepOutcome};
 pub const STEP_BUDGET_USD: &str = "5";
 /// A double-check reads around one finding, so it gets a smaller cap than a step.
 pub const DOUBLE_CHECK_BUDGET_USD: &str = "2";
+/// Drawing one finding's diagram reads only its prompt.
+pub const EXPLANATION_BUDGET_USD: &str = "1";
 /// How long a step gets to end its turn after an interrupt before it is killed.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
 const ACTIVITY_LENGTH: usize = 140;
@@ -331,6 +333,17 @@ fn application_instructions(context: &StepContext) -> String {
 }
 
 /// What a double-check is told about where it runs; Codex gets it at the top of its prompt.
+/// A session that draws a finding's diagram from what its prompt holds, with
+/// no tools at all, reporting it through `answer_schema`.
+pub fn explanation_arguments(prompt: &str, answer_schema: String) -> Vec<String> {
+    let instructions = "Skillflow is drawing a diagram that explains a bug a code review reported, so the user can see \
+         how it happens. Everything you need is in the prompt: you have no tools, and nobody can answer questions."
+        .to_string();
+    let mut arguments = session_arguments(prompt, instructions, EXPLANATION_BUDGET_USD);
+    arguments.extend(["--tools".into(), String::new(), "--json-schema".into(), answer_schema]);
+    arguments
+}
+
 pub fn double_check_instructions(context: &StepContext) -> String {
     format!(
         "Skillflow is double-checking one finding that a code review reported on GitHub pull request {}#{}. \

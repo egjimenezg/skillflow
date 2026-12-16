@@ -8,7 +8,6 @@ import {
 } from "./traceFlowAdapter";
 import type { ShownTraceStep } from "./traceSteps";
 import { TraceLaneNode, TraceStepNode } from "./TraceStepNode";
-import type { CodeExcerpt } from "./types";
 
 const nodeTypes = { traceStep: TraceStepNode, traceLane: TraceLaneNode };
 /** Room around the diagram inside its box, in pixels. */
@@ -27,9 +26,8 @@ const MAX_STACKED_STEP_WIDTH = 560;
  * zoomed and opened over the whole window. Clicking a step shows its code in
  * the list below (`onShowStep`).
  */
-export function TraceDiagram({ steps, excerptAt, onShowStep }: {
+export function TraceDiagram({ steps, onShowStep }: {
   steps: ShownTraceStep[];
-  excerptAt: (step: ShownTraceStep) => CodeExcerpt | undefined;
   onShowStep: (number: number) => void;
 }) {
   const [heights, setHeights] = useState<StepHeights>(new Map());
@@ -45,13 +43,10 @@ export function TraceDiagram({ steps, excerptAt, onShowStep }: {
     return { stacked, stepWidth: stacked ? Math.min(MAX_STACKED_STEP_WIDTH, Math.max(STEP_WIDTH, room)) : STEP_WIDTH };
   }, [lanes.length, available, columnsWidth]);
 
-  const { nodes, edges } = useMemo(() => {
-    const codeAt = (shown: ShownTraceStep) => {
-      const excerpt = excerptAt(shown);
-      return excerpt?.found ? excerpt.lines[excerpt.line - excerpt.startLine]?.trim() || null : null;
-    };
-    return { nodes: toTraceNodes(steps, codeAt, heights, measured, layout), edges: toTraceEdges(steps, layout.stacked) };
-  }, [steps, excerptAt, heights, measured, layout]);
+  const { nodes, edges } = useMemo(
+    () => ({ nodes: toTraceNodes(steps, heights, measured, layout), edges: toTraceEdges(steps, layout.stacked) }),
+    [steps, heights, measured, layout],
+  );
   const naturalHeight = traceDiagramHeight(steps, heights, layout.stacked);
   const naturalWidth = layout.stacked ? traceDiagramWidth(1, layout.stepWidth) : traceDiagramWidth(lanes.length);
   const height = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, naturalHeight + MARGIN * 2));

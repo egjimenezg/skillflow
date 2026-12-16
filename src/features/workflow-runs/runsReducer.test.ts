@@ -243,6 +243,18 @@ describe("workflowRunsReducer", () => {
     });
   });
 
+  it("keeps a drawn diagram with its finding, and drops one for a run that was replaced", () => {
+    const diagram = { nodes: [], edges: [] };
+    const state = stateWithRun({ findings: [finding, secondFinding] });
+    const drawn = workflowRunsReducer(state, { type: "findingExplained", pullRequestKey, runId: "run-1", findingId: finding.id, diagram });
+    const late = workflowRunsReducer(state, { type: "findingExplained", pullRequestKey, runId: "an-older-run", findingId: finding.id, diagram });
+
+    expect({
+      drawn: drawn[pullRequestKey]!.findings.map((each) => each.diagram ?? null),
+      late: late[pullRequestKey]!.findings.map((each) => each.diagram ?? null),
+    }).toEqual({ drawn: [diagram, null], late: [null, null] });
+  });
+
   it("moves the checkout to a pushed commit", () => {
     const commit = { commitSha: "b".repeat(40), url: "https://github.com/octo/app/commit/bbb" };
     const state = workflowRunsReducer(

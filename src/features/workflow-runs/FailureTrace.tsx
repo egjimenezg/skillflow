@@ -34,7 +34,7 @@ export function FailureTrace({ trace, excerptAt, withDiagram }: {
   return (
     <section className="failure-trace" aria-label="How it happens">
       <p className="inspector-label">{withDiagram ? "How it happens" : "Step by step in the code"}</p>
-      {withDiagram && shown.length > 1 && <TraceDiagram excerptAt={({ step }) => excerptAt(step)} onShowStep={showStep} steps={shown} />}
+      {withDiagram && shown.length > 1 && <TraceDiagram onShowStep={showStep} steps={shown} />}
       {shown.length > 0 && (
         <ol>
           {shown.map(({ step, number, failing }) => (

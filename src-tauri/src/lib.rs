@@ -291,6 +291,7 @@ pub fn run() {
             runs::cancel_workflow_run,
             runs::answer_step,
             runs::double_check_finding,
+            runs::explain_finding,
             runs::list_double_check_agents,
             runs::list_completed_runs,
             runs::changes_since_run,

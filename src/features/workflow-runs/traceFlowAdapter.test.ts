@@ -49,7 +49,7 @@ describe("trace diagram layout", () => {
     const steps = [shown(1, "src/api.ts"), shown(2, "src/store.ts", true)];
     const heights = new Map([[1, 100], [2, 80]]);
 
-    const nodes = toTraceNodes(steps, () => null, heights, () => {}, { stacked: true, stepWidth: 480 });
+    const nodes = toTraceNodes(steps, heights, () => {}, { stacked: true, stepWidth: 480 });
     const edges = toTraceEdges(steps, true);
 
     expect({

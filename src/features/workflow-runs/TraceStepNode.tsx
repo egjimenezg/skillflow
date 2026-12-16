@@ -5,8 +5,9 @@ import { RichText } from "../../components/RichText";
 import type { TraceLaneFlowNode, TraceStepFlowNode } from "./traceFlowAdapter";
 
 /**
- * One step of a finding's trace: its number, line (and file, when stacked),
- * code and what happens there, all of it, as tall as it needs. It reports its height, which places
+ * One step of a finding's trace: its number, line (and file, when stacked)
+ * and what happens there, all of it, as tall as it needs. The code itself is
+ * in the list under the diagram, so a box only says what the line does. It reports its height, which places
  * the rows below it.
  */
 export function TraceStepNode({ data }: NodeProps<TraceStepFlowNode>) {
@@ -37,7 +38,6 @@ export function TraceStepNode({ data }: NodeProps<TraceStepFlowNode>) {
         <span className="trace-node-line">line {data.line}</span>
         {data.failing && <span className="trace-node-flag">goes wrong here</span>}
       </div>
-      {data.code && <code className="trace-node-code">{data.code}</code>}
       <p className="trace-node-note"><RichText text={data.note} /></p>
     </div>
   );

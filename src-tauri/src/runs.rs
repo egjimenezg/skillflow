@@ -25,6 +25,7 @@ mod claude;
 mod codex;
 mod double_check;
 mod excerpts;
+mod explain;
 mod findings;
 pub mod history;
 mod publish;
@@ -49,6 +50,8 @@ use changes::ChangesSinceRun;
 use checkers::CheckerOption;
 use double_check::{DoubleCheck, DoubleCheckRequest};
 use excerpts::{Excerpt, ExcerptRequest};
+use explain::ExplainRequest;
+use bug_diagram::BugDiagram;
 use findings::Decision;
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepEnd, StepProgress, StepResult, StepTurn};
@@ -483,6 +486,18 @@ pub async fn double_check_finding(
     let checked = double_check::check(&request, &data_dir, cancel, &activity).await;
     runs.finish(&request.check_id);
     checked
+}
+
+/// Draws the diagram that explains a finding whose review gave none, with a
+/// short Claude Code session that has no tools. `cancel_workflow_run` stops it.
+#[tauri::command]
+pub async fn explain_finding(app: AppHandle, runs: State<'_, ActiveRuns>, request: ExplainRequest) -> Result<BugDiagram, String> {
+    explain::validate(&request)?;
+    let data_dir = data_dir(&app)?;
+    let cancel = runs.register_apart(&request.explanation_id)?;
+    let explained = explain::explain(&request, &data_dir, cancel).await;
+    runs.finish(&request.explanation_id);
+    explained
 }
 
 /// The agents that can double-check a finding (Claude Code and Codex), whether

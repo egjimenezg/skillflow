@@ -1,7 +1,7 @@
 import type { PublishedReview } from "../../lib/tauri/types";
 import type { PullRequestKey } from "../workflows/types";
 import type {
-  ApplicationEvent, Checker, DoubleCheck, Finding, FindingApplication, FindingCheck, FindingDecision, FindingPlan, FindingReview,
+  ApplicationEvent, BugDiagram, Checker, DoubleCheck, Finding, FindingApplication, FindingCheck, FindingDecision, FindingPlan, FindingReview,
   PushedCommit, RunEvent, RunStep, WorkflowRun,
 } from "./types";
 
@@ -15,6 +15,7 @@ export type WorkflowRunsAction =
   | { type: "findingPlanned"; pullRequestKey: PullRequestKey; findingId: string; plan: FindingPlan }
   | { type: "reviewPublished"; pullRequestKey: PullRequestKey; runId: string; review: PublishedReview; publishedAt: string }
   | { type: "checkoutPushed"; pullRequestKey: PullRequestKey; runId: string; commit: PushedCommit }
+  | { type: "findingExplained"; pullRequestKey: PullRequestKey; runId: string; findingId: string; diagram: BugDiagram }
   | { type: "applicationStarted"; pullRequestKey: PullRequestKey; runId: string; application: FindingApplication }
   | { type: "checkStarted"; pullRequestKey: PullRequestKey; runId: string; findingId: string; checkId: string; checker: Checker }
   | { type: "checkActivity"; pullRequestKey: PullRequestKey; findingId: string; checkId: string; text: string }
@@ -243,6 +244,12 @@ export function workflowRunsReducer(state: WorkflowRunsState, action: WorkflowRu
     case "applicationProgressed":
       if (state[action.pullRequestKey]?.application?.id !== action.applicationId) return state;
       return updateRun(state, action.pullRequestKey, (run) => applyApplicationEvent(run, action.event, action.receivedAt));
+    case "findingExplained":
+      if (state[action.pullRequestKey]?.id !== action.runId) return state;
+      return updateRun(state, action.pullRequestKey, (run) => ({
+        ...run,
+        findings: run.findings.map((finding) => finding.id === action.findingId ? { ...finding, diagram: action.diagram } : finding),
+      }));
     case "checkStarted":
       if (state[action.pullRequestKey]?.id !== action.runId) return state;
       return updateRun(state, action.pullRequestKey, (run) => ({

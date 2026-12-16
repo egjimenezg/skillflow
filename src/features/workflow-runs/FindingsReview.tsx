@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import type { PublishedReview, PullRequest, PushedCommit } from "../../lib/tauri/types";
 import { ApplicationDetails } from "./ApplicationDetails";
 import { BugDiagramView } from "./BugDiagramView";
+import { ExplainFindingPanel } from "./ExplainFindingPanel";
 import { CodeExcerptView } from "./CodeExcerptView";
 import { DiffView } from "./DiffView";
 import { DoubleCheckPanel } from "./DoubleCheckPanel";
@@ -100,7 +101,7 @@ function skillLabel(finding: Finding) {
   return label && label.toLowerCase() !== severityLabels[finding.severity].toLowerCase() ? label : null;
 }
 
-function FindingDetail({ finding, repository, commit, review, result, publishedIn, check, checkBlocker, onDecide, onPlan, onDoubleCheck, onCancelCheck }: {
+function FindingDetail({ finding, repository, commit, review, result, publishedIn, check, checkBlocker, onDecide, onPlan, onDoubleCheck, onCancelCheck, onExplain }: {
   finding: Finding;
   repository: string;
   /** The commit the review saw, which the finding's lines refer to. */
@@ -115,6 +116,7 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
   onPlan: (plan: FindingPlan) => void;
   onDoubleCheck: (checker: Checker) => void;
   onCancelCheck: (checkId: string) => void;
+  onExplain: (explanationId: string) => Promise<void>;
 }) {
   const label = skillLabel(finding);
   return (
@@ -128,6 +130,14 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
       <h3 id="finding-title"><RichText text={finding.title} /></h3>
       <code className="finding-location">{finding.file}:{finding.line}</code>
       <p className="finding-explanation"><RichText text={finding.explanation} /></p>
+      {!finding.diagram && (
+        <ExplainFindingPanel
+          blocker={commit ? null : "The run never checked the pull request out."}
+          key={`explain-${finding.id}`}
+          onCancel={onCancelCheck}
+          onExplain={onExplain}
+        />
+      )}
       <FindingCode commit={commit} finding={finding} key={finding.id} repository={repository} />
       <DoubleCheckPanel
         blocker={checkBlocker}
@@ -189,7 +199,7 @@ const nothingTicked: FindingSelection = new Set();
  * publish several at once; clicking a row only shows that finding.
  */
 export function FindingsReview({
-  pullRequest, run, running, applying, onDecide, onPlan, onApply, onCancelApply, onPublished, onPushed, onDoubleCheck, onCancelCheck,
+  pullRequest, run, running, applying, onDecide, onPlan, onApply, onCancelApply, onPublished, onPushed, onDoubleCheck, onCancelCheck, onExplain,
 }: {
   pullRequest: PullRequest;
   run: WorkflowRun;
@@ -203,6 +213,8 @@ export function FindingsReview({
   onPushed: (commit: PushedCommit) => void;
   onDoubleCheck: (finding: Finding, checker: Checker) => void;
   onCancelCheck: (checkId: string) => void;
+  /** Draws the diagram explaining a finding whose review gave none; settles once it's kept. */
+  onExplain: (finding: Finding, explanationId: string) => Promise<void>;
 }) {
   const [filter, setFilter] = useState<DecisionFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -394,6 +406,7 @@ export function FindingsReview({
             checkBlocker={run.headSha ? null : "The run never checked the pull request out."}
             onDoubleCheck={(checker) => onDoubleCheck(selected, checker)}
             onCancelCheck={onCancelCheck}
+            onExplain={(explanationId) => onExplain(selected, explanationId)}
           />
         ) : <div className="no-repositories"><h3>Select a finding</h3></div>}
       </section>
