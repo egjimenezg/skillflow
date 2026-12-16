@@ -11,10 +11,10 @@
 //! An approval is refused when the pull request has commits the run never
 //! reviewed ([`approval_blocker`]).
 //!
-//! A finding's trace goes in as a Mermaid flowchart, which GitHub draws in
-//! comments (a box per file, a numbered node per step, the failing one in
-//! red), followed by the numbered steps as links, because GitHub doesn't let
-//! anyone click the diagram's nodes.
+//! A finding's trace goes in as numbered steps linked to their lines. The
+//! draft also offers each trace as a small Mermaid flowchart, which GitHub
+//! draws in comments; only the ones the user picks stay in the draft, and
+//! [`review_payload`] puts each above its finding's steps.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,7 +28,9 @@ use crate::valid_repository;
 const MAX_FINDINGS: usize = 100;
 const MAX_BODY_LENGTH: usize = 60_000;
 /// The most of a step's note the diagram shows, in characters.
-const DIAGRAM_NOTE_LENGTH: usize = 100;
+const DIAGRAM_NOTE_LENGTH: usize = 60;
+/// What a finding's steps start with in a comment; a diagram goes under it.
+const TRACE_HEADING: &str = "**How it happens**\n\n";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +68,20 @@ pub struct ReviewDraft {
     pub comments: Vec<DraftComment>,
     /// Findings whose line isn't in the diff; they are written into `body`.
     pub summary_finding_ids: Vec<String>,
+    /// The diagrams to post, one per finding at most. A draft offers one for
+    /// every trace of two steps or more, and the user keeps the ones they want.
+    #[serde(default)]
+    pub diagrams: Vec<DraftDiagram>,
+}
+
+/// A trace drawn as a Mermaid flowchart, for the finding it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftDiagram {
+    pub finding_id: String,
+    /// `file:line`, which names the finding beside a diagram in the summary.
+    pub location: String,
+    pub mermaid: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,6 +151,16 @@ pub fn validate_publish_request(request: &PublishRequest) -> Result<(), String> 
     if let Some(comment) = draft.comments.iter().find(|comment| comment.body.trim().is_empty()) {
         return Err(format!("The comment on {}:{} is empty. Write it, or publish without that finding.", comment.path, comment.line));
     }
+    let in_review = |finding_id: &str| {
+        draft.comments.iter().any(|comment| comment.finding_id == finding_id)
+            || draft.summary_finding_ids.iter().any(|id| id == finding_id)
+    };
+    if draft.diagrams.iter().any(|diagram| !in_review(&diagram.finding_id)) {
+        return Err("A diagram in the review belongs to no finding in it.".into());
+    }
+    if draft.diagrams.iter().any(|diagram| diagram.mermaid.len() > MAX_BODY_LENGTH) {
+        return Err("A diagram is too long for GitHub. Publish without it.".into());
+    }
     Ok(())
 }
 
@@ -143,6 +169,17 @@ pub fn draft(request: &DraftRequest, pull_request_diff: &str) -> ReviewDraft {
     let commentable = commentable_lines(pull_request_diff);
     let links = LineLinks { repository: &request.repository, commit: &request.head_sha };
     let mut comments = Vec::new();
+    let diagrams = request
+        .findings
+        .iter()
+        .filter_map(|finding| {
+            Some(DraftDiagram {
+                finding_id: finding.id.clone(),
+                location: location_of(finding),
+                mermaid: trace_diagram(&finding.trace)?,
+            })
+        })
+        .collect();
     let mut in_summary = Vec::new();
     for finding in &request.findings {
         let placed = finding.line > 0
@@ -163,7 +200,12 @@ pub fn draft(request: &DraftRequest, pull_request_diff: &str) -> ReviewDraft {
         body: summary_body(request.findings.len(), &in_summary, &links),
         comments,
         summary_finding_ids: in_summary.iter().map(|finding| finding.id.clone()).collect(),
+        diagrams,
     }
+}
+
+fn location_of(finding: &FindingToPublish) -> String {
+    if finding.line > 0 { format!("{}:{}", finding.file, finding.line) } else { finding.file.clone() }
 }
 
 /// The new-side lines of each file that appear in the diff, which are the
@@ -223,32 +265,25 @@ impl LineLinks<'_> {
     }
 }
 
-/// The trace as a Mermaid flowchart, for a trace of two steps or more: a
-/// subgraph per file, in the order the trace reaches them, and the steps
-/// joined in the order the code runs, the last one marked as failing.
+/// The trace as a small Mermaid flowchart, for a trace of two steps or more:
+/// a box per step, top to bottom in the order the code runs, each with a
+/// short note and its file's name and line, the last one marked as failing.
+/// Top to bottom keeps it narrow, so the zoom buttons GitHub lays over a
+/// diagram's right side don't cover its end.
 pub fn trace_diagram(trace: &[TraceStep]) -> Option<String> {
     if trace.len() < 2 {
         return None;
     }
-    let mut files: Vec<&str> = Vec::new();
-    for step in trace {
-        if !files.contains(&step.file.as_str()) {
-            files.push(&step.file);
-        }
-    }
-    let mut lines = vec!["flowchart TB".to_string()];
-    for (file_index, file) in files.iter().enumerate() {
-        lines.push(format!("  subgraph file{}[\"{}\"]", file_index + 1, mermaid_text(file)));
-        for (index, step) in trace.iter().enumerate().filter(|(_, step)| step.file == *file) {
-            lines.push(format!(
-                "    step{}[\"{} · line {}<br/>{}\"]",
-                index + 1,
-                index + 1,
-                step.line,
-                short_note(&step.note)
-            ));
-        }
-        lines.push("  end".to_string());
+    let mut lines = vec!["flowchart TD".to_string()];
+    for (index, step) in trace.iter().enumerate() {
+        let file_name = step.file.rsplit('/').next().unwrap_or(&step.file);
+        lines.push(format!(
+            "  step{}[\"{}<br/>{}:{}\"]",
+            index + 1,
+            short_note(&step.note),
+            mermaid_text(file_name),
+            step.line
+        ));
     }
     let path: Vec<String> = (1..=trace.len()).map(|number| format!("step{number}")).collect();
     lines.push(format!("  {}", path.join(" --> ")));
@@ -305,10 +340,7 @@ fn trace_markdown(trace: &[TraceStep], links: &LineLinks) -> String {
             format!("{}. [`{}:{}`]({}) {}", index + 1, step.file, step.line, links.to(&step.file, step.line), step.note.trim())
         })
         .collect();
-    match trace_diagram(trace) {
-        Some(diagram) => format!("**How it happens**\n\n{diagram}\n\n{}", steps.join("\n")),
-        None => format!("**How it happens**\n\n{}", steps.join("\n")),
-    }
+    format!("{TRACE_HEADING}{}", steps.join("\n"))
 }
 
 pub fn comment_body(finding: &FindingToPublish, links: &LineLinks) -> String {
@@ -339,8 +371,7 @@ fn summary_body(total: usize, in_summary: &[&FindingToPublish], links: &LineLink
     if !in_summary.is_empty() {
         body.push_str(" These are on lines this pull request doesn't change, so they can't be inline comments:");
         for finding in in_summary {
-            let location = if finding.line > 0 { format!("{}:{}", finding.file, finding.line) } else { finding.file.clone() };
-            body.push_str(&format!("\n\n---\n\n`{location}`\n\n{}", comment_body(finding, links)));
+            body.push_str(&format!("\n\n---\n\n`{}`\n\n{}", location_of(finding), comment_body(finding, links)));
         }
     }
     body
@@ -364,8 +395,30 @@ fn short_sha(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
-/// The body of `POST repos/{repository}/pulls/{number}/reviews`.
+/// A comment with its finding's diagram above the steps it draws, or at its
+/// end when the user's edits took out the steps' heading.
+fn with_diagram(body: &str, diagram: Option<&DraftDiagram>) -> String {
+    let Some(diagram) = diagram else { return body.to_string() };
+    match body.split_once(TRACE_HEADING) {
+        Some((before, steps)) => format!("{before}{TRACE_HEADING}{}\n\n{steps}", diagram.mermaid),
+        None => format!("{body}\n\n{}", diagram.mermaid),
+    }
+}
+
+/// The summary, followed by the diagram of each finding written into it,
+/// named by its location: the summary may hold several findings' steps.
+fn summary_with_diagrams(draft: &ReviewDraft) -> String {
+    let mut body = draft.body.clone();
+    for diagram in draft.diagrams.iter().filter(|diagram| draft.summary_finding_ids.contains(&diagram.finding_id)) {
+        body.push_str(&format!("\n\n---\n\n**How `{}` happens**\n\n{}", diagram.location, diagram.mermaid));
+    }
+    body
+}
+
+/// The body of `POST repos/{repository}/pulls/{number}/reviews`, with the
+/// diagrams the user kept.
 pub fn review_payload(draft: &ReviewDraft, decision: Decision) -> Value {
+    let diagram_of = |finding_id: &str| draft.diagrams.iter().find(|diagram| diagram.finding_id == finding_id);
     let event = match decision {
         Decision::Approve => "APPROVE",
         Decision::Comment => "COMMENT",
@@ -374,12 +427,12 @@ pub fn review_payload(draft: &ReviewDraft, decision: Decision) -> Value {
     json!({
         "commit_id": draft.commit_sha,
         "event": event,
-        "body": draft.body,
+        "body": summary_with_diagrams(draft),
         "comments": draft.comments.iter().map(|comment| json!({
             "path": comment.path,
             "line": comment.line,
             "side": "RIGHT",
-            "body": comment.body,
+            "body": with_diagram(&comment.body, diagram_of(&comment.finding_id)),
         })).collect::<Vec<_>>(),
     })
 }

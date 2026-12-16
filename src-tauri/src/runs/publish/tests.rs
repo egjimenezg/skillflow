@@ -4,7 +4,8 @@ use serde_json::json;
 
 use super::{
     approval_blocker, comment_body, commentable_lines, draft, published_finding_ids, review_payload, trace_diagram,
-    validate_publish_request, DraftComment, DraftRequest, FindingToPublish, LineLinks, PublishRequest, ReviewDraft,
+    validate_publish_request, DraftComment, DraftDiagram, DraftRequest, FindingToPublish, LineLinks, PublishRequest,
+    ReviewDraft,
 };
 use crate::runs::findings::{Decision, Severity, SuggestedChange, TraceStep};
 
@@ -117,6 +118,7 @@ fn posts_a_comment_review_on_the_new_side() {
         body: "1 finding.".into(),
         comments: vec![DraftComment { finding_id: "a".into(), path: "src/list.rs".into(), line: 11, body: "Hi".into() }],
         summary_finding_ids: vec!["b".into()],
+        diagrams: Vec::new(),
     };
 
     assert_eq!(
@@ -138,7 +140,7 @@ fn refuses_a_review_github_would_reject() {
     let empty = PublishRequest {
         repository: "octo/app".into(),
         pull_number: 7,
-        draft: ReviewDraft { commit_sha: HEAD.into(), body: " ".into(), comments: Vec::new(), summary_finding_ids: Vec::new() },
+        draft: ReviewDraft { commit_sha: HEAD.into(), body: " ".into(), comments: Vec::new(), summary_finding_ids: Vec::new(), diagrams: Vec::new() },
         decision: Decision::Comment,
     };
 
@@ -165,7 +167,7 @@ fn approves_with_no_summary_but_requests_changes_only_with_one() {
     let review = |decision| PublishRequest {
         repository: "octo/app".into(),
         pull_number: 7,
-        draft: ReviewDraft { commit_sha: HEAD.into(), body: String::new(), comments: Vec::new(), summary_finding_ids: Vec::new() },
+        draft: ReviewDraft { commit_sha: HEAD.into(), body: String::new(), comments: Vec::new(), summary_finding_ids: Vec::new(), diagrams: Vec::new() },
         decision,
     };
 
@@ -177,7 +179,7 @@ fn approves_with_no_summary_but_requests_changes_only_with_one() {
 
 #[test]
 fn sends_the_chosen_decision_as_the_review_event() {
-    let review = ReviewDraft { commit_sha: HEAD.into(), body: "Fix it.".into(), comments: Vec::new(), summary_finding_ids: Vec::new() };
+    let review = ReviewDraft { commit_sha: HEAD.into(), body: "Fix it.".into(), comments: Vec::new(), summary_finding_ids: Vec::new(), diagrams: Vec::new() };
     let event = |decision| review_payload(&review, decision)["event"].clone();
 
     assert_eq!(
@@ -202,7 +204,7 @@ fn refuses_to_approve_commits_the_run_never_reviewed() {
 }
 
 #[test]
-fn draws_the_trace_as_a_mermaid_flowchart_with_a_box_per_file() {
+fn draws_the_trace_as_a_small_flowchart_of_its_steps() {
     let trace = vec![
         TraceStep { file: "src/api.rs".into(), line: 4, note: "Passes the request's items through.".into() },
         TraceStep { file: "src/list.rs".into(), line: 9, note: "Reads `items[0]` as \"first\" <T> & #1.".into() },
@@ -213,14 +215,10 @@ fn draws_the_trace_as_a_mermaid_flowchart_with_a_box_per_file() {
         trace_diagram(&trace),
         Some(
             "```mermaid\n\
-             flowchart TB\n\
-             \x20 subgraph file1[\"src/api.rs\"]\n\
-             \x20   step1[\"1 · line 4<br/>Passes the request's items through.\"]\n\
-             \x20   step3[\"3 · line 20<br/>Returns it.\"]\n\
-             \x20 end\n\
-             \x20 subgraph file2[\"src/list.rs\"]\n\
-             \x20   step2[\"2 · line 9<br/>Reads items[0] as #34;first#34; #60;T#62; #38; #35;1.\"]\n\
-             \x20 end\n\
+             flowchart TD\n\
+             \x20 step1[\"Passes the request's items through.<br/>api.rs:4\"]\n\
+             \x20 step2[\"Reads items[0] as #34;first#34; #60;T#62; #38; #35;1.<br/>list.rs:9\"]\n\
+             \x20 step3[\"Returns it.<br/>api.rs:20\"]\n\
              \x20 step1 --> step2 --> step3\n\
              \x20 classDef failing fill:#ffebe9,stroke:#cf222e,color:#82071e\n\
              \x20 class step3 failing\n\
@@ -232,7 +230,7 @@ fn draws_the_trace_as_a_mermaid_flowchart_with_a_box_per_file() {
 
 #[test]
 fn cuts_a_long_note_in_the_diagram_at_a_word() {
-    let note = format!("{} overflowing words", "word ".repeat(19));
+    let note = format!("{} overflowing words", "word ".repeat(11));
     let trace = vec![
         TraceStep { file: "a.rs".into(), line: 1, note },
         TraceStep { file: "a.rs".into(), line: 2, note: "Ends here.".into() },
@@ -240,7 +238,7 @@ fn cuts_a_long_note_in_the_diagram_at_a_word() {
 
     let diagram = trace_diagram(&trace).unwrap();
 
-    assert!(diagram.contains(&format!("step1[\"1 · line 1<br/>{}…\"]", "word ".repeat(19).trim_end())), "{diagram}");
+    assert!(diagram.contains(&format!("step1[\"{}…<br/>a.rs:1\"]", "word ".repeat(11).trim_end())), "{diagram}");
 }
 
 #[test]
@@ -251,16 +249,72 @@ fn a_one_step_trace_gets_no_diagram() {
 }
 
 #[test]
-fn puts_the_diagram_above_the_linked_steps_in_a_comment() {
+fn offers_a_diagram_for_each_trace_without_putting_it_in_the_text() {
     let mut traced = finding("a", "src/list.rs", 11);
     traced.trace = vec![
         TraceStep { file: "src/api.rs".into(), line: 4, note: "Passes the items through.".into() },
         TraceStep { file: "src/list.rs".into(), line: 11, note: "Indexes them.".into() },
     ];
 
-    let body = comment_body(&traced, &LineLinks { repository: "octo/app", commit: HEAD });
+    let review = draft(&request(vec![traced.clone(), finding("b", "src/list.rs", 40)]), DIFF);
 
-    let diagram_at = body.find("```mermaid").unwrap();
-    let list_at = body.find("1. [`src/api.rs:4`]").unwrap();
-    assert!(body.find("**How it happens**").unwrap() < diagram_at && diagram_at < list_at, "{body}");
+    assert_eq!(
+        (
+            review.diagrams.clone(),
+            review.comments.iter().any(|comment| comment.body.contains("```mermaid")) || review.body.contains("```mermaid"),
+        ),
+        (
+            vec![DraftDiagram { finding_id: "a".into(), location: "src/list.rs:11".into(), mermaid: trace_diagram(&traced.trace).unwrap() }],
+            false,
+        )
+    );
+}
+
+#[test]
+fn posts_each_kept_diagram_above_its_findings_steps() {
+    let diagram = |finding_id: &str, location: &str| DraftDiagram {
+        finding_id: finding_id.into(),
+        location: location.into(),
+        mermaid: "```mermaid\nflowchart TD\n```".into(),
+    };
+    let review = ReviewDraft {
+        commit_sha: HEAD.into(),
+        body: "2 findings.".into(),
+        comments: vec![DraftComment {
+            finding_id: "a".into(),
+            path: "src/list.rs".into(),
+            line: 11,
+            body: "**Indexes**\n\n**How it happens**\n\n1. Step".into(),
+        }],
+        summary_finding_ids: vec!["b".into()],
+        diagrams: vec![diagram("a", "src/list.rs:11"), diagram("b", "src/list.rs:40")],
+    };
+
+    let payload = review_payload(&review, Decision::Comment);
+
+    assert_eq!(
+        (payload["comments"][0]["body"].clone(), payload["body"].clone()),
+        (
+            json!("**Indexes**\n\n**How it happens**\n\n```mermaid\nflowchart TD\n```\n\n1. Step"),
+            json!("2 findings.\n\n---\n\n**How `src/list.rs:40` happens**\n\n```mermaid\nflowchart TD\n```"),
+        )
+    );
+}
+
+#[test]
+fn refuses_a_diagram_for_a_finding_not_in_the_review() {
+    let review = PublishRequest {
+        repository: "octo/app".into(),
+        pull_number: 7,
+        draft: ReviewDraft {
+            commit_sha: HEAD.into(),
+            body: "1 finding.".into(),
+            comments: Vec::new(),
+            summary_finding_ids: Vec::new(),
+            diagrams: vec![DraftDiagram { finding_id: "gone".into(), location: "a.rs:1".into(), mermaid: "```mermaid\n```".into() }],
+        },
+        decision: Decision::Comment,
+    };
+
+    assert_eq!(validate_publish_request(&review), Err("A diagram in the review belongs to no finding in it.".to_string()));
 }

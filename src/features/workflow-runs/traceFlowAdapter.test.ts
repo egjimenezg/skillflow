@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { rowTops, sidesBetween, toTraceEdges, traceDiagramHeight, traceLanes, UNMEASURED_STEP_HEIGHT } from "./traceFlowAdapter";
+import { rowTops, sidesBetween, toTraceEdges, toTraceNodes, traceDiagramHeight, traceLanes, UNMEASURED_STEP_HEIGHT } from "./traceFlowAdapter";
 import type { ShownTraceStep } from "./traceSteps";
 
 function shown(number: number, file: string, failing = false): ShownTraceStep {
@@ -43,5 +43,24 @@ describe("trace diagram layout", () => {
       { source: "step:1", target: "step:3", className: "trace-edge" },
       { source: "step:3", target: "step:4", className: "trace-edge failing" },
     ]);
+  });
+
+  it("stacks the steps in one column, each naming its file, when they're stacked", () => {
+    const steps = [shown(1, "src/api.ts"), shown(2, "src/store.ts", true)];
+    const heights = new Map([[1, 100], [2, 80]]);
+
+    const nodes = toTraceNodes(steps, () => null, heights, () => {}, { stacked: true, stepWidth: 480 });
+    const edges = toTraceEdges(steps, true);
+
+    expect({
+      nodes: nodes.map(({ type, position, data }) => ({ type, position, file: "file" in data ? data.file : null, width: data.width })),
+      edges: edges.map(({ sourceHandle, targetHandle }) => ({ sourceHandle, targetHandle })),
+    }).toEqual({
+      nodes: [
+        { type: "traceStep", position: { x: 0, y: 0 }, file: "src/api.ts", width: 480 },
+        { type: "traceStep", position: { x: 0, y: 130 }, file: "src/store.ts", width: 480 },
+      ],
+      edges: [{ sourceHandle: "bottom-out", targetHandle: "top-in" }],
+    });
   });
 });

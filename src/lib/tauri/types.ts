@@ -304,6 +304,11 @@ export type ReviewDraft = {
   comments: { findingId: string; path: string; line: number; body: string }[];
   /** Findings on lines the pull request doesn't change, written into `body` instead. */
   summaryFindingIds: string[];
+  /**
+   * A Mermaid flowchart of each finding's trace of two steps or more. Only
+   * the ones left in when publishing are posted, each above its finding's steps.
+   */
+  diagrams: { findingId: string; location: string; mermaid: string }[];
 };
 
 export type PublishedReview = {

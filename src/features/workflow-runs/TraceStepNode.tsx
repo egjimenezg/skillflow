@@ -5,8 +5,8 @@ import { RichText } from "../../components/RichText";
 import type { TraceLaneFlowNode, TraceStepFlowNode } from "./traceFlowAdapter";
 
 /**
- * One step of a finding's trace: its number, line, code and what happens
- * there, all of it, as tall as it needs. It reports its height, which places
+ * One step of a finding's trace: its number, line (and file, when stacked),
+ * code and what happens there, all of it, as tall as it needs. It reports its height, which places
  * the rows below it.
  */
 export function TraceStepNode({ data }: NodeProps<TraceStepFlowNode>) {
@@ -24,7 +24,7 @@ export function TraceStepNode({ data }: NodeProps<TraceStepFlowNode>) {
   }, [number, onMeasure]);
 
   return (
-    <div className={`trace-node ${data.failing ? "failing" : ""}`} ref={box}>
+    <div className={`trace-node ${data.failing ? "failing" : ""}`} ref={box} style={{ width: data.width }}>
       <Handle className="trace-handle" id="top-in" position={Position.Top} type="target" />
       <Handle className="trace-handle" id="left-in" position={Position.Left} type="target" />
       <Handle className="trace-handle" id="right-in" position={Position.Right} type="target" />
@@ -33,6 +33,7 @@ export function TraceStepNode({ data }: NodeProps<TraceStepFlowNode>) {
       <Handle className="trace-handle" id="right-out" position={Position.Right} type="source" />
       <div className="trace-node-heading">
         <span className="trace-node-number">{data.failing ? "✕" : data.number}</span>
+        {data.file && <span className="trace-node-file" title={data.file}>{data.file.slice(data.file.lastIndexOf("/") + 1)}</span>}
         <span className="trace-node-line">line {data.line}</span>
         {data.failing && <span className="trace-node-flag">goes wrong here</span>}
       </div>

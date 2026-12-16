@@ -19,9 +19,11 @@ const decisionOrder: VerdictDecision[] = ["comment", "approve", "requestChanges"
  * Previews the review exactly as it will be posted, and posts it only when the
  * user confirms: the findings planned as comments, if any, and whether it
  * comments, approves or requests changes, starting from the run's verdict.
- * The summary and every inline comment can be edited first; nothing says
- * which skill reported a finding. Approving while critical or important
- * findings haven't been rejected takes one more confirmation.
+ * The summary starts from the verdict's reason when there are no findings,
+ * so nothing has to be written. The summary and every inline comment can be
+ * edited first, and each finding's diagram is left out unless the user adds
+ * it; nothing says which skill reported a finding. Approving while critical
+ * or important findings haven't been rejected takes one more confirmation.
  */
 export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPublished }: {
   pullRequest: PullRequest;
@@ -36,13 +38,16 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
   /** The text of each inline comment, by finding, as the user edited it. */
   const [commentBodies, setCommentBodies] = useState<Record<string, string>>({});
   const [decision, setDecision] = useState<VerdictDecision>(() => runVerdict(run.steps)?.decision ?? "comment");
+  /** The findings whose diagram goes in the review, by id. */
+  const [keptDiagrams, setKeptDiagrams] = useState<ReadonlySet<string>>(new Set());
   const [approveDespiteBlockers, setApproveDespiteBlockers] = useState(false);
   const [error, setError] = useState("");
   const [posting, setPosting] = useState(false);
 
   useEffect(() => {
     if (!findings.length) {
-      setDraft({ commitSha: run.headSha ?? "", body: "", comments: [], summaryFindingIds: [] });
+      setDraft({ commitSha: run.headSha ?? "", body: "", comments: [], summaryFindingIds: [], diagrams: [] });
+      setBody(runVerdict(run.steps)?.reason ?? "");
       return;
     }
     let current = true;
@@ -63,7 +68,7 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
     return () => {
       current = false;
     };
-  }, [findings, pullRequest, run.headSha]);
+  }, [findings, pullRequest, run.headSha, run.steps]);
 
   async function publish() {
     if (!draft) return;
@@ -71,7 +76,8 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
     setError("");
     try {
       const comments = draft.comments.map((comment) => ({ ...comment, body: commentBodies[comment.findingId] ?? comment.body }));
-      onPublished(await publishFindingsReview(pullRequest.repository_full_name, pullRequest.number, { ...draft, body, comments }, decision));
+      const diagrams = draft.diagrams.filter((diagram) => keptDiagrams.has(diagram.findingId));
+      onPublished(await publishFindingsReview(pullRequest.repository_full_name, pullRequest.number, { ...draft, body, comments, diagrams }, decision));
     } catch (reason) {
       setError(commandErrorMessage(reason, "GitHub didn't accept the review."));
       setPosting(false);
@@ -85,7 +91,21 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
     : decision === "comment" && !body.trim() && !draft.comments.length ? "Write a summary to comment."
     : approvingPastBlockers && !approveDespiteBlockers ? "Confirm that you approve despite the blocking findings."
     : null;
-  const hasDiagram = Boolean(draft && [draft.body, ...draft.comments.map((comment) => comment.body)].some((text) => text.includes("```mermaid")));
+  const diagramOf = (findingId: string) => draft?.diagrams.find((diagram) => diagram.findingId === findingId);
+  const summaryDiagrams = draft?.diagrams.filter((diagram) => draft.summaryFindingIds.includes(diagram.findingId)) ?? [];
+  const toggleDiagram = (findingId: string, kept: boolean) => setKeptDiagrams((current) => {
+    const next = new Set(current);
+    if (kept) next.add(findingId);
+    else next.delete(findingId);
+    return next;
+  });
+  const stepCountOf = (findingId: string) => findings.find((finding) => finding.id === findingId)?.trace.length ?? 0;
+  const diagramToggle = (findingId: string, label: string) => (
+    <label className="diagram-toggle">
+      <input checked={keptDiagrams.has(findingId)} disabled={posting} onChange={(event) => toggleDiagram(findingId, event.target.checked)} type="checkbox" />
+      {label}
+    </label>
+  );
   const titleOf = (findingId: string) => findings.find((finding) => finding.id === findingId)?.title ?? findingId;
   const findingCount = findings.length ? ` · ${findings.length} finding${findings.length === 1 ? "" : "s"}` : "";
   const actionLabel = decision === "comment" ? `Publish comment${findingCount}` : `${decisionLabels[decision]}${findingCount}`;
@@ -99,7 +119,7 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
             <h3 id="publish-title">Review on #{pullRequest.number} by @{pullRequest.user.login}</h3>
             <p className="application-note">
               Posted with your GitHub CLI login. GitHub doesn&rsquo;t let anyone approve or request changes on their own pull request.
-              {hasDiagram && <> A finding&rsquo;s <code>```mermaid</code> block shows on GitHub as a diagram of how the problem happens.</>}
+              {keptDiagrams.size > 0 && <> GitHub draws each diagram you add from its <code>```mermaid</code> block.</>}
             </p>
           </div>
           <button className="select-all-button" disabled={posting} onClick={onClose} type="button">Cancel</button>
@@ -154,6 +174,15 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
                 because GitHub only allows inline comments on lines the pull request changes.
               </p>
             )}
+            {summaryDiagrams.length > 0 && (
+              <div className="diagram-toggles">
+                {summaryDiagrams.map((diagram) => (
+                  <div key={diagram.findingId}>
+                    {diagramToggle(diagram.findingId, `Add a diagram for ${diagram.location}: its ${stepCountOf(diagram.findingId)} steps`)}
+                  </div>
+                ))}
+              </div>
+            )}
 
             {draft.comments.length > 0 && (
               <>
@@ -170,6 +199,7 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
                         rows={Math.min(14, Math.max(4, (commentBodies[comment.findingId] ?? comment.body).split("\n").length + 1))}
                         value={commentBodies[comment.findingId] ?? comment.body}
                       />
+                      {diagramOf(comment.findingId) && diagramToggle(comment.findingId, `Add a diagram of its ${stepCountOf(comment.findingId)} steps`)}
                     </li>
                   ))}
                 </ol>
