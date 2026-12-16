@@ -32,6 +32,8 @@ const MAX_FINDINGS: usize = 100;
 const MAX_BODY_LENGTH: usize = 60_000;
 /// The most of a step's note the diagram shows, in characters.
 const DIAGRAM_NOTE_LENGTH: usize = 60;
+/// An arrow's label names a branch, such as "no" or "next draft".
+const EDGE_LABEL_LENGTH: usize = 28;
 /// What a finding's steps start with in a comment; a diagram goes under it.
 const TRACE_HEADING: &str = "**How it happens**\n\n";
 
@@ -274,19 +276,25 @@ impl LineLinks<'_> {
     }
 }
 
-/// The diagram that explains a bug as a Mermaid flowchart, top to bottom:
-/// a shape per kind of box (a parallelogram where it starts, a diamond for a
-/// condition, a rounded box for a value), the branch on each arrow, and the
-/// failure in red. Ids are Skillflow's own, so the model's can't break the
-/// syntax.
+/// The diagram explaining the bug as a Mermaid flowchart that GitHub draws,
+/// kept simple: each box holds only its short label, except the failure,
+/// which adds its one-sentence detail, the "why". Shapes and colours follow
+/// the kinds as the app draws them: where it starts, a condition (a compact
+/// hexagon, since a diamond grows with its text), a value, where it goes
+/// wrong in red, and how it ends. Arrows carry the branch taken. It runs top
+/// to bottom, so GitHub's zoom buttons don't cover its end. Ids are
+/// Skillflow's own, so the model's can't break the syntax.
 pub fn bug_flowchart(diagram: &BugDiagram) -> String {
     let id_of = |node_id: &str| diagram.nodes.iter().position(|node| node.id == node_id).map(|index| format!("n{}", index + 1));
     let mut lines = vec!["flowchart TD".to_string()];
     for (index, node) in diagram.nodes.iter().enumerate() {
-        let label = short_note(&node.label);
+        let mut label = short_note(&node.label);
+        if let (NodeKind::Failure, Some(detail)) = (node.kind, &node.detail) {
+            label = format!("{label}<br/>{}", short_note(detail));
+        }
         let shape = match node.kind {
             NodeKind::Input => format!("[/\"{label}\"/]"),
-            NodeKind::Decision => format!("{{\"{label}\"}}"),
+            NodeKind::Decision => format!("{{{{\"{label}\"}}}}"),
             NodeKind::State => format!("([\"{label}\"])"),
             NodeKind::Step | NodeKind::Failure | NodeKind::Outcome => format!("[\"{label}\"]"),
         };
@@ -295,7 +303,7 @@ pub fn bug_flowchart(diagram: &BugDiagram) -> String {
     for edge in &diagram.edges {
         let (Some(from), Some(to)) = (id_of(&edge.from), id_of(&edge.to)) else { continue };
         match &edge.label {
-            Some(label) => lines.push(format!("  {from} -->|\"{}\"| {to}", short_note(label))),
+            Some(label) => lines.push(format!("  {from} -->|\"{}\"| {to}", cut_text(label, EDGE_LABEL_LENGTH))),
             None => lines.push(format!("  {from} --> {to}")),
         }
     }
@@ -303,6 +311,9 @@ pub fn bug_flowchart(diagram: &BugDiagram) -> String {
         diagram.nodes.iter().enumerate().filter(|(_, node)| node.kind == kind).map(|(index, _)| format!("n{}", index + 1)).collect()
     };
     for (kind, class, style) in [
+        (NodeKind::Input, "starts", "fill:#ddf4ff,stroke:#0969da,color:#0a3069"),
+        (NodeKind::Decision, "checks", "fill:#fff8c5,stroke:#bf8700,color:#4d2d00"),
+        (NodeKind::State, "value", "fill:#fbefff,stroke:#8250df,color:#3e1f79"),
         (NodeKind::Failure, "failing", "fill:#ffebe9,stroke:#cf222e,color:#82071e"),
         (NodeKind::Outcome, "outcome", "fill:#f6f8fa,stroke:#57606a,color:#24292f"),
     ] {
@@ -365,10 +376,16 @@ fn mermaid_text(text: &str) -> String {
 /// The note, cut at a word with "…" when it is long; Mermaid wraps it, and
 /// the list under the diagram has it whole.
 fn short_note(note: &str) -> String {
+    cut_text(note, DIAGRAM_NOTE_LENGTH)
+}
+
+/// The text cut at a word with "…" past `limit` characters, made safe for a
+/// Mermaid label.
+fn cut_text(note: &str, limit: usize) -> String {
     let mut kept = String::new();
     for word in note.split_whitespace() {
         let length = kept.chars().count() + word.chars().count() + usize::from(!kept.is_empty());
-        if length > DIAGRAM_NOTE_LENGTH {
+        if length > limit {
             kept.push('…');
             break;
         }

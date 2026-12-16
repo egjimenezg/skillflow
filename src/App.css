@@ -768,3 +768,15 @@ input::placeholder { color: #a9abb0; }
 .file-box-note { color: #3b3d42; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .file-box-steps button.failing .file-box-note { color: #9b2c2c; }
 .file-box-note .rich-code { font-size: .9em; padding: 0 3px; }
+.syntax-comment { color: #6e7781; font-style: italic; }
+.syntax-string { color: #0a3069; }
+.syntax-number { color: #0550ae; }
+.syntax-keyword { color: #cf222e; }
+.syntax-type { color: #953800; }
+.syntax-function { color: #8250df; }
+.diff-view .syntax-comment { color: #8b949e; }
+.diff-view .syntax-string { color: #a5d6ff; }
+.diff-view .syntax-number { color: #79c0ff; }
+.diff-view .syntax-keyword { color: #ff7b72; }
+.diff-view .syntax-type { color: #ffa657; }
+.diff-view .syntax-function { color: #d2a8ff; }

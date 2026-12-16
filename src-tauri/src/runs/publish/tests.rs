@@ -333,7 +333,7 @@ fn explained_bug() -> BugDiagram {
             node("start", NodeKind::Input, "GET /stats"),
             node("any", NodeKind::Decision, "Any items?"),
             node("empty", NodeKind::State, "`items` is []"),
-            node("crash", NodeKind::Failure, "Divides by 0"),
+            DiagramNode { detail: Some("`total / len(items)` with no items.".into()), ..node("crash", NodeKind::Failure, "Divides by 0") },
             node("reply", NodeKind::Outcome, "500 to the client"),
         ],
         edges: vec![
@@ -346,26 +346,40 @@ fn explained_bug() -> BugDiagram {
 }
 
 #[test]
-fn draws_the_explained_bug_with_a_shape_per_kind_and_the_branches_on_its_arrows() {
+fn draws_the_explained_bug_simply_with_a_shape_and_colour_per_kind_and_why_it_fails() {
     assert_eq!(
         bug_flowchart(&explained_bug()),
         "```mermaid\n\
          flowchart TD\n\
          \x20 n1[/\"GET /stats\"/]\n\
-         \x20 n2{\"Any items?\"}\n\
+         \x20 n2{{\"Any items?\"}}\n\
          \x20 n3([\"items is []\"])\n\
-         \x20 n4[\"Divides by 0\"]\n\
+         \x20 n4[\"Divides by 0<br/>total / len(items) with no items.\"]\n\
          \x20 n5[\"500 to the client\"]\n\
          \x20 n1 --> n2\n\
          \x20 n2 -->|\"no\"| n3\n\
          \x20 n3 --> n4\n\
          \x20 n4 --> n5\n\
+         \x20 classDef starts fill:#ddf4ff,stroke:#0969da,color:#0a3069\n\
+         \x20 class n1 starts\n\
+         \x20 classDef checks fill:#fff8c5,stroke:#bf8700,color:#4d2d00\n\
+         \x20 class n2 checks\n\
+         \x20 classDef value fill:#fbefff,stroke:#8250df,color:#3e1f79\n\
+         \x20 class n3 value\n\
          \x20 classDef failing fill:#ffebe9,stroke:#cf222e,color:#82071e\n\
          \x20 class n4 failing\n\
          \x20 classDef outcome fill:#f6f8fa,stroke:#57606a,color:#24292f\n\
          \x20 class n5 outcome\n\
          ```"
     );
+}
+
+#[test]
+fn keeps_an_arrow_s_label_short() {
+    let mut diagram = explained_bug();
+    diagram.edges[1].label = Some("no, because the list came back empty from the API".into());
+
+    assert!(bug_flowchart(&diagram).contains("n2 -->|\"no, because the list came…\"| n3"), "{}", bug_flowchart(&diagram));
 }
 
 #[test]

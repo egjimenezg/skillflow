@@ -164,7 +164,7 @@ function FindingDetail({ finding, repository, commit, review, result, publishedI
         <section className="suggested-change">
           <p className="inspector-label">Suggested change</p>
           <p className="suggestion-description">{finding.suggestedChange.description}</p>
-          <DiffView diff={finding.suggestedChange.diff} />
+          <DiffView diff={finding.suggestedChange.diff} path={finding.file} />
         </section>
       ) : (
         <p className="no-suggestion">No suggested change: Claude Code would decide how to address this.</p>
