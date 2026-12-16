@@ -41,7 +41,7 @@ export type BugDiagramLayout = {
   height: number;
 };
 
-type Link = { from: string; to: string };
+export type Link = { from: string; to: string };
 
 /**
  * The edges with any loop turned around, so that ranks can be counted: an
@@ -116,13 +116,19 @@ export function orderedLayers(ids: string[], links: Link[], layer: Map<string, n
  * so no two boxes overlap and shifted back toward where its boxes aimed.
  */
 export function layOut(diagram: BugDiagram, heights: BoxHeights): BugDiagramLayout {
-  const ids = diagram.nodes.map((node) => node.id);
-  const links = diagram.edges.map(({ from, to }) => ({ from, to }));
+  return layOutBoxes(diagram.nodes.map((node) => node.id), diagram.edges.map(({ from, to }) => ({ from, to })), heights);
+}
+
+/**
+ * Lays out any boxes joined by arrows the way `layOut` lays out a bug's
+ * diagram, for boxes `boxWidth` pixels wide.
+ */
+export function layOutBoxes(ids: string[], links: Link[], heights: BoxHeights, boxWidth = BOX_WIDTH): BugDiagramLayout {
   const layer = layersOf(ids, links);
   const layers = orderedLayers(ids, links, layer);
   const heightOf = (id: string) => heights.get(id) ?? UNMEASURED_BOX_HEIGHT;
   const positions = new Map<string, { x: number; y: number }>();
-  const centreOf = (id: string) => positions.get(id)!.x + BOX_WIDTH / 2;
+  const centreOf = (id: string) => positions.get(id)!.x + boxWidth / 2;
 
   let top = 0;
   for (const row of layers) {
@@ -130,21 +136,21 @@ export function layOut(diagram: BugDiagram, heights: BoxHeights): BugDiagramLayo
       const leading = links.filter((link) => link.to === id && positions.has(link.from)).map((link) => centreOf(link.from));
       return leading.length
         ? leading.reduce((sum, each) => sum + each, 0) / leading.length
-        : index * (BOX_WIDTH + COLUMN_GAP) + BOX_WIDTH / 2;
+        : index * (boxWidth + COLUMN_GAP) + boxWidth / 2;
     });
     const centres: number[] = [];
     aims.forEach((aim, index) => {
-      const earliest = index === 0 ? -Infinity : centres[index - 1] + BOX_WIDTH + COLUMN_GAP;
+      const earliest = index === 0 ? -Infinity : centres[index - 1] + boxWidth + COLUMN_GAP;
       centres.push(Math.max(aim, earliest));
     });
     const drift = centres.reduce((sum, centre, index) => sum + aims[index] - centre, 0) / centres.length;
-    row.forEach((id, index) => positions.set(id, { x: centres[index] + drift - BOX_WIDTH / 2, y: top }));
+    row.forEach((id, index) => positions.set(id, { x: centres[index] + drift - boxWidth / 2, y: top }));
     top += Math.max(...row.map(heightOf)) + LAYER_GAP;
   }
 
   const left = Math.min(...[...positions.values()].map((position) => position.x));
   for (const position of positions.values()) position.x -= left;
-  const width = Math.max(...[...positions.values()].map((position) => position.x)) + BOX_WIDTH;
+  const width = Math.max(...[...positions.values()].map((position) => position.x)) + boxWidth;
   return { positions, width, height: Math.max(0, top - LAYER_GAP) };
 }
 

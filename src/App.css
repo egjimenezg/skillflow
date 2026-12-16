@@ -593,21 +593,6 @@ input::placeholder { color: #a9abb0; }
 .skill-node.status-needsInput { border-color: #e0b24f; box-shadow: 0 0 0 2px #f6e2b4; }
 
 /* A finding's trace as a diagram */
-.trace-diagram { margin: 6px 0 14px; }
-.trace-diagram-hint { align-items: baseline; color: #8a8d92; display: flex; flex-wrap: wrap; font-size: 10.5px; gap: 4px; margin: 6px 0 0; }
-.trace-lane { background: #f1f2ee; border: 1px dashed #dcddd6; border-radius: 10px; box-sizing: border-box; display: flex; flex-direction: column; padding: 8px 12px; pointer-events: none; }
-.trace-lane strong { color: #2b2d31; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trace-lane small { color: #8a8d92; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trace-node { background: #fff; border: 1px solid #d9dad5; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 5%); box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; }
-.trace-node:hover { border-color: #9aa65a; }
-.trace-node.failing { background: #fff5f5; border-color: #d65c5c; box-shadow: 0 0 0 2px #f6d4d4; }
-.trace-node-heading { align-items: center; display: flex; gap: 6px; }
-.trace-node-number { align-items: center; background: #eef0f4; border-radius: 50%; color: #4b4e55; display: flex; font-size: 9.5px; font-weight: 700; height: 18px; justify-content: center; width: 18px; }
-.trace-node.failing .trace-node-number { background: #d65c5c; color: #fff; }
-.trace-node-line { color: #6b6e73; font-size: 10px; }
-.trace-node-file { color: #2b2d31; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 600; }
-.trace-node-flag { color: #b23b3b; font-size: 9.5px; font-weight: 700; margin-left: auto; text-transform: uppercase; }
-.trace-node-note { color: #3b3d42; font-size: 11px; line-height: 1.45; margin: 0; overflow-wrap: anywhere; }
 .trace-handle { opacity: 0; pointer-events: none; }
 .trace-edge .react-flow__edge-path { stroke: #a9ab9f; stroke-width: 1.5; }
 .trace-edge.failing .react-flow__edge-path { stroke: #d65c5c; }
@@ -715,7 +700,6 @@ input::placeholder { color: #a9abb0; }
 .rich-code { background: #f1f2ee; border: 1px solid #e6e7e1; border-radius: 4px; color: #3d4a12; font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88em; padding: 0 4px; white-space: break-spaces; }
 .rich-code.call { color: #6a3fa0; }
 .rich-code.path { background: #eef3fb; border-color: #dde6f4; color: #1f5f99; }
-.trace-node .rich-code { font-size: .9em; padding: 0 3px; }
 .finding-detail h3 .rich-code { font-size: .85em; }
 
 .diagram-viewer { background: #fafaf8; border: 1px solid #ecece8; border-radius: 10px; overflow: hidden; position: relative; }
@@ -765,3 +749,22 @@ input::placeholder { color: #a9abb0; }
 .explain-finding-offer > p { color: #5e6065; font-size: 11px; line-height: 1.5; margin: 0; }
 .explain-finding-status { align-items: center; color: #5e6065; display: flex; font-size: 11px; gap: 8px; margin: 0; }
 
+.file-graph { margin: 6px 0 14px; }
+.file-box { background: #fff; border: 1px solid #d9dad5; border-radius: 10px; box-shadow: 0 1px 2px rgb(0 0 0 / 5%); box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 10px 8px; }
+.file-box.starts { border-color: #a9bde0; }
+.file-box.failing { background: #fff8f8; border-color: #d65c5c; box-shadow: 0 0 0 2px #f6d4d4; }
+.file-box-heading { align-items: center; display: flex; gap: 6px; }
+.file-box-heading strong { color: #2b2d31; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-box-flag { background: #e9eef8; border-radius: 4px; color: #3f5d94; flex: none; font-size: 8.5px; font-weight: 700; letter-spacing: .04em; margin-left: auto; padding: 2px 5px; text-transform: uppercase; }
+.file-box-flag.failing { background: #fbe3e3; color: #b23b3b; }
+.file-box-flag + .file-box-flag { margin-left: 0; }
+.file-box-folder { color: #8a8d92; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-box-steps { display: grid; gap: 2px; list-style: none; margin: 6px 0 0; padding: 0; }
+.file-box-steps button { align-items: baseline; background: none; border: 0; border-radius: 6px; cursor: pointer; display: grid; gap: 6px; grid-template-columns: 18px 38px 1fr; padding: 4px 4px; text-align: left; width: 100%; }
+.file-box-steps button:hover { background: #f4f5ef; }
+.file-box-number { align-items: center; align-self: start; background: #eef0f4; border-radius: 50%; color: #4b4e55; display: flex; font-size: 9.5px; font-weight: 700; height: 18px; justify-content: center; width: 18px; }
+.file-box-steps button.failing .file-box-number { background: #d65c5c; color: #fff; }
+.file-box-line { color: #6b6e73; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+.file-box-note { color: #3b3d42; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.file-box-steps button.failing .file-box-note { color: #9b2c2c; }
+.file-box-note .rich-code { font-size: .9em; padding: 0 3px; }

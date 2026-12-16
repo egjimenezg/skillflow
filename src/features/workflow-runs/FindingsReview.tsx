@@ -83,7 +83,7 @@ function FindingCode({ finding, repository, commit }: { finding: Finding; reposi
 
   if (!locations.length) return explained;
   if (error) return <>{explained}<p className="excerpt-unavailable">{error}</p></>;
-  if (finding.trace.length) return <>{explained}<FailureTrace excerptAt={excerptAt} trace={finding.trace} withDiagram={!explained} /></>;
+  if (finding.trace.length) return <>{explained}<FailureTrace excerptAt={excerptAt} trace={finding.trace} /></>;
   return (
     <>
       {explained}
