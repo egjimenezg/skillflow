@@ -48,6 +48,7 @@ use changes::ChangesSinceRun;
 use checkers::CheckerOption;
 use double_check::{DoubleCheck, DoubleCheckRequest};
 use excerpts::{Excerpt, ExcerptRequest};
+use findings::Decision;
 use publish::{DraftRequest, PublishRequest, PublishedReview, ReviewDraft};
 use claude::{StepContext, StepEnd, StepProgress, StepResult, StepTurn};
 use questions::{Answers, StepQuestion};
@@ -308,18 +309,31 @@ pub async fn draft_findings_review(app: AppHandle, request: DraftRequest) -> Res
     Ok(publish::draft(&request, &diff))
 }
 
-/// Posts a draft, exactly as the user saw it, as a "Comment" review.
+/// Posts a draft, exactly as the user saw it, as a comment, an approval or a
+/// change request. An approval first checks that the pull request's head is
+/// still the commit the run reviewed.
 #[tauri::command]
 pub async fn publish_findings_review(request: PublishRequest) -> Result<PublishedReview, String> {
     publish::validate_publish_request(&request)?;
-    let path = format!("repos/{}/pulls/{}/reviews", request.repository, request.pull_number);
-    let review = github_cli::post(&path, &publish::review_payload(&request.draft)).await?;
+    let pull_request_path = format!("repos/{}/pulls/{}", request.repository, request.pull_number);
+    if request.decision == Decision::Approve {
+        let pull_request = github_cli::get(&pull_request_path).await?;
+        let head_sha = pull_request
+            .pointer("/head/sha")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "GitHub didn't say which commit the pull request is at, so Skillflow won't approve it.".to_string())?;
+        if let Some(reason) = publish::approval_blocker(&request.draft.commit_sha, head_sha) {
+            return Err(reason);
+        }
+    }
+    let path = format!("{pull_request_path}/reviews");
+    let review = github_cli::post(&path, &publish::review_payload(&request.draft, request.decision)).await?;
     let url = review
         .get("html_url")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| format!("https://github.com/{}/pull/{}", request.repository, request.pull_number));
-    Ok(PublishedReview { url, finding_ids: publish::published_finding_ids(&request.draft) })
+    Ok(PublishedReview { url, finding_ids: publish::published_finding_ids(&request.draft), decision: request.decision })
 }
 
 /// The code around each location, as it is in the commit the review saw.

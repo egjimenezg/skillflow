@@ -35,6 +35,13 @@ describe("restoreRun", () => {
     expect(restoreRun(finished, savedAt, nothingActive)).toEqual(finished);
   });
 
+  it("gives a run saved before reviews could approve no published decision", () => {
+    const finished = applyRunEvent(midway(), { type: "runFinished", error: null }, "2026-01-02T09:30:00.000Z");
+    const { lastPublishedReview: _left, ...savedEarlier } = finished;
+
+    expect(restoreRun(savedEarlier as WorkflowRun, savedAt, nothingActive)).toEqual(finished);
+  });
+
   it("closes a run Skillflow closed on, keeping what finished", () => {
     const restored = restoreRun({ ...midway(), reviews: { f1: reviewFor("accepted") } }, savedAt, nothingActive);
 

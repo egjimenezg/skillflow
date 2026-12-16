@@ -13,7 +13,8 @@ import type { WorkflowRun } from "./types";
  */
 export function restoreRun(saved: WorkflowRun, savedAt: string, activeIds: ReadonlySet<string>): WorkflowRun {
   const stopped = (id: string) => activeIds.has(id) ? "Skillflow's window was reloaded" : "Skillflow closed";
-  let run = saved;
+  // Runs saved before reviews could approve or request changes have no record of one.
+  let run: WorkflowRun = { ...saved, lastPublishedReview: saved.lastPublishedReview ?? null };
 
   if (!run.finishedAt && !(run.startedByWatch && activeIds.has(run.id))) {
     const asking = run.steps.some((step) => step.status === "needsInput");

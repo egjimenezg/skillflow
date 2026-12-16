@@ -1,14 +1,31 @@
-import type { Finding, RunStep } from "./types";
+import { openUrl } from "@tauri-apps/plugin-opener";
+
+import type { Finding, PublishedDecision, RunStep, VerdictDecision } from "./types";
 import { decisionLabels, runVerdict, severityCounts, severityLabels, verdictConflict } from "./verdict";
 import { RichText } from "../../components/RichText";
+
+const publishedWording: Record<VerdictDecision, string> = {
+  approve: "You approved this pull request on GitHub",
+  comment: "You commented on this pull request on GitHub",
+  requestChanges: "You requested changes on GitHub",
+};
 
 /**
  * The run's verdict on the pull request, above its findings: the strictest
  * its review steps gave, why, and how many findings of each severity there
- * are. With several review steps, each one's verdict is listed too. It stays
- * in Skillflow: nothing here is posted to GitHub.
+ * are. With several review steps, each one's verdict is listed too. Nothing
+ * is posted until the user opens the review with `onReview` and confirms it
+ * there; the last review they sent is shown.
  */
-export function VerdictSummary({ steps, findings, running }: { steps: RunStep[]; findings: Finding[]; running: boolean }) {
+export function VerdictSummary({ steps, findings, running, published, reviewBlocker, onReview }: {
+  steps: RunStep[];
+  findings: Finding[];
+  running: boolean;
+  published: PublishedDecision | null;
+  /** Why the review can't be opened now, if it can't. */
+  reviewBlocker: string | null;
+  onReview: () => void;
+}) {
   const verdict = runVerdict(steps);
   if (!verdict) return null;
   const conflict = verdictConflict(verdict, findings);
@@ -29,7 +46,22 @@ export function VerdictSummary({ steps, findings, running }: { steps: RunStep[];
             ))}
           </span>
         )}
+        <button
+          className="select-all-button"
+          disabled={Boolean(reviewBlocker)}
+          onClick={onReview}
+          title={reviewBlocker ?? "Approve, request changes or comment, after a preview."}
+          type="button"
+        >
+          Review on GitHub…
+        </button>
       </div>
+      {published && (
+        <p className={`verdict-published ${published.decision}`}>
+          {publishedWording[published.decision]} on {new Date(published.publishedAt).toLocaleString()}.{" "}
+          <button className="link-button" onClick={() => void openUrl(published.url)} type="button">Open the review</button>
+        </p>
+      )}
       {single ? (
         <p className="verdict-source">{single.verdict.fromSkill ? `The verdict ${single.skillName} gave.` : `${single.skillName} gave no verdict, so it follows from its findings.`}</p>
       ) : (

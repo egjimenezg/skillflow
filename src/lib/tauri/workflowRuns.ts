@@ -2,7 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
   ApplicationEvent, ApplyRequest, ChangesSinceRun, CheckerOption, CodeExcerpt, CompletedRun, DoubleCheck, DoubleCheckRequest, DraftRequest, PublishedReview,
-  PushedCommit, PushRequest, ReviewDraft, RunEvent, RunRequest,
+  PushedCommit, PushRequest, ReviewDraft, RunEvent, RunRequest, VerdictDecision,
 } from "./types";
 
 /**
@@ -102,15 +102,18 @@ export async function draftFindingsReview(request: DraftRequest): Promise<Review
 }
 
 /**
- * Posts the draft, as it is, as a "Comment" review through the GitHub CLI's login.
- * @throws With GitHub's or `gh`'s explanation when the review is refused.
+ * Posts the draft, as it is, through the GitHub CLI's login, as a comment, an
+ * approval or a change request.
+ * @throws With GitHub's or `gh`'s explanation when the review is refused, and
+ * with Skillflow's when an approval would cover commits the run never reviewed.
  */
 export async function publishFindingsReview(
   repository: string,
   pullNumber: number,
   draft: ReviewDraft,
+  decision: VerdictDecision,
 ): Promise<PublishedReview> {
-  return invoke("publish_findings_review", { request: { repository, pullNumber, draft } });
+  return invoke("publish_findings_review", { request: { repository, pullNumber, draft, decision } });
 }
 
 /**

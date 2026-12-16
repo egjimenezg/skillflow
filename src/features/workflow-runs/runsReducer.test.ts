@@ -50,6 +50,7 @@ function stateWithRun(overrides: Partial<WorkflowRun> = {}): WorkflowRunsState {
       application: null,
       lastPush: null,
       publishedIn: {},
+      lastPublishedReview: null,
       checks: {},
       startedByWatch: null,
       ...overrides,
@@ -198,19 +199,29 @@ describe("workflowRunsReducer", () => {
     expect(reviewOf(state)).toEqual({ decision: "rejected", plan: "later" });
   });
 
-  it("marks published findings and takes them out of the comment plan", () => {
+  it("marks published findings, takes them out of the comment plan and keeps what the review told GitHub", () => {
     const state = workflowRunsReducer(
       stateWithRun({
         findings: [finding, secondFinding],
         reviews: { [finding.id]: { decision: "accepted", plan: "comment" }, [secondFinding.id]: { decision: "accepted", plan: "comment" } },
       }),
-      { type: "findingsPublished", pullRequestKey, runId: "run-1", findingIds: [finding.id], url: "https://github.com/octo/app/pull/7#pullrequestreview-1" },
+      {
+        type: "reviewPublished", pullRequestKey, runId: "run-1", publishedAt: "2026-12-02T11:00:00Z",
+        review: { findingIds: [finding.id], url: "https://github.com/octo/app/pull/7#pullrequestreview-1", decision: "requestChanges" },
+      },
     );
     const run = state[pullRequestKey]!;
 
-    expect({ publishedIn: run.publishedIn, toComment: plannedFindings(run, "comment").map((each) => each.id) }).toEqual({
+    expect({
+      publishedIn: run.publishedIn,
+      toComment: plannedFindings(run, "comment").map((each) => each.id),
+      lastPublishedReview: run.lastPublishedReview,
+    }).toEqual({
       publishedIn: { [finding.id]: "https://github.com/octo/app/pull/7#pullrequestreview-1" },
       toComment: [secondFinding.id],
+      lastPublishedReview: {
+        decision: "requestChanges", url: "https://github.com/octo/app/pull/7#pullrequestreview-1", publishedAt: "2026-12-02T11:00:00Z",
+      },
     });
   });
 

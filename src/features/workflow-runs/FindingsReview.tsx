@@ -223,7 +223,28 @@ export function FindingsReview({
     );
   }
 
-  const verdict = <VerdictSummary findings={run.findings} running={running} steps={run.steps} />;
+  const verdict = (
+    <VerdictSummary
+      findings={run.findings}
+      onReview={() => setPublishing(true)}
+      published={run.lastPublishedReview}
+      reviewBlocker={busy}
+      running={running}
+      steps={run.steps}
+    />
+  );
+  const publishDialog = publishing && (
+    <PublishReviewDialog
+      findings={toComment}
+      onClose={() => setPublishing(false)}
+      onPublished={(review) => {
+        onPublished(review);
+        setPublishing(false);
+      }}
+      pullRequest={pullRequest}
+      run={run}
+    />
+  );
 
   if (!run.findings.length) {
     return (
@@ -233,6 +254,7 @@ export function FindingsReview({
           <h3>{running ? "Waiting for review skills…" : "No findings"}</h3>
           <p>{running ? "Findings appear here as each review skill finishes." : "The review skills in this run reported nothing."}</p>
         </div></div>
+        {publishDialog}
       </div>
     );
   }
@@ -336,18 +358,7 @@ export function FindingsReview({
         />
       )}
 
-      {publishing && (
-        <PublishReviewDialog
-          findings={toComment}
-          onClose={() => setPublishing(false)}
-          onPublished={(review) => {
-            onPublished(review);
-            setPublishing(false);
-          }}
-          pullRequest={pullRequest}
-          run={run}
-        />
-      )}
+      {publishDialog}
     </div>
   );
 }

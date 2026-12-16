@@ -1,3 +1,4 @@
+import type { PublishedReview } from "../../lib/tauri/types";
 import type { PullRequestKey } from "../workflows/types";
 import type {
   ApplicationEvent, Checker, DoubleCheck, Finding, FindingApplication, FindingCheck, FindingDecision, FindingPlan, FindingReview,
@@ -12,7 +13,7 @@ export type WorkflowRunsAction =
   | { type: "runProgressed"; pullRequestKey: PullRequestKey; runId: string; event: RunEvent; receivedAt: string }
   | { type: "findingsDecided"; pullRequestKey: PullRequestKey; findingIds: string[]; decision: FindingDecision }
   | { type: "findingPlanned"; pullRequestKey: PullRequestKey; findingId: string; plan: FindingPlan }
-  | { type: "findingsPublished"; pullRequestKey: PullRequestKey; runId: string; findingIds: string[]; url: string }
+  | { type: "reviewPublished"; pullRequestKey: PullRequestKey; runId: string; review: PublishedReview; publishedAt: string }
   | { type: "checkoutPushed"; pullRequestKey: PullRequestKey; runId: string; commit: PushedCommit }
   | { type: "applicationStarted"; pullRequestKey: PullRequestKey; runId: string; application: FindingApplication }
   | { type: "checkStarted"; pullRequestKey: PullRequestKey; runId: string; findingId: string; checkId: string; checker: Checker }
@@ -57,6 +58,7 @@ export function newRun({ id, pullRequestKey, steps, startedByWatch = null }: {
     application: null,
     lastPush: null,
     publishedIn: {},
+    lastPublishedReview: null,
     checks: {},
     startedByWatch,
   };
@@ -216,13 +218,16 @@ export function workflowRunsReducer(state: WorkflowRunsState, action: WorkflowRu
         ...run,
         reviews: planAll(run.reviews, [action.findingId], action.plan),
       }));
-    case "findingsPublished":
+    case "reviewPublished": {
       if (state[action.pullRequestKey]?.id !== action.runId) return state;
+      const { findingIds, url, decision } = action.review;
       return updateRun(state, action.pullRequestKey, (run) => ({
         ...run,
-        reviews: planAll(run.reviews, action.findingIds, "later"),
-        publishedIn: { ...run.publishedIn, ...Object.fromEntries(action.findingIds.map((id) => [id, action.url])) },
+        reviews: planAll(run.reviews, findingIds, "later"),
+        publishedIn: { ...run.publishedIn, ...Object.fromEntries(findingIds.map((id) => [id, url])) },
+        lastPublishedReview: { decision, url, publishedAt: action.publishedAt },
       }));
+    }
     case "checkoutPushed":
       if (state[action.pullRequestKey]?.id !== action.runId) return state;
       return updateRun(state, action.pullRequestKey, (run) => ({

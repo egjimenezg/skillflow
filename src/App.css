@@ -658,6 +658,28 @@ input::placeholder { color: #a9abb0; }
 .severity-counts > span { align-items: center; display: inline-flex; gap: 5px; }
 .verdict-source { color: #85878b; font-size: 10.5px; margin: 6px 0 0; }
 .verdict-warning { background: #fdf3e3; border-radius: 6px; color: #8a5413; font-size: 11px; margin: 8px 0 0; padding: 6px 10px; }
+.verdict-published { color: #5e6065; font-size: 11px; margin: 8px 0 0; }
+.verdict-published.approve { color: #2f8044; }
+.verdict-published.requestChanges { color: #a54848; }
+.review-decisions { display: grid; gap: 8px; grid-template-columns: repeat(3, 1fr); margin-bottom: 12px; }
+.review-decision { background: #fff; border: 1px solid #dcdde0; border-radius: 8px; display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; text-align: left; }
+.review-decision strong { color: #25272c; font-size: 12px; }
+.review-decision span { color: #75777c; font-size: 10.5px; line-height: 1.4; }
+.review-decision.selected { border-width: 2px; padding: 8px 10px; }
+.review-decision.comment.selected { background: #fdf8ec; border-color: #d79a2b; }
+.review-decision.approve.selected { background: #f1faf2; border-color: #3a9550; }
+.review-decision.requestChanges.selected { background: #fcf1f1; border-color: #c54d4d; }
+.approval-warning { background: #fdf3e3; border-radius: 8px; color: #8a5413; font-size: 11px; margin-bottom: 12px; padding: 8px 12px; }
+.approval-warning p { margin: 0 0 6px; }
+.approval-warning ul { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 0 0 8px; padding: 0; }
+.approval-warning li { align-items: center; display: flex; gap: 6px; }
+.approval-warning label { align-items: center; color: #5a3a0c; display: flex; font-weight: 700; gap: 6px; }
+.dialog-footer { align-items: center; gap: 12px; }
+.dialog-footer-note { color: #85878b; font-size: 11px; margin: 0; }
+.load-button.submit-approve:not(:disabled) { background: #2f8044; }
+.load-button.submit-approve:hover:not(:disabled) { background: #276c39; }
+.load-button.submit-requestChanges:not(:disabled) { background: #a54848; }
+.load-button.submit-requestChanges:hover:not(:disabled) { background: #8e3c3c; }
 .step-verdicts { display: flex; flex-direction: column; gap: 5px; list-style: none; margin: 8px 0 0; padding: 0; }
 .step-verdicts li { align-items: center; color: #5e6065; display: flex; font-size: 11px; gap: 8px; }
 .step-verdicts strong { color: #2b2d31; font-weight: 600; }

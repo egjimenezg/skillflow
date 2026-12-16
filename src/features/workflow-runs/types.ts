@@ -4,7 +4,7 @@
  * steps it ran, so editing the graph afterwards leaves its findings intact.
  */
 import type {
-  Checker, DoubleCheck, Finding, FindingResult, PushedCommit, StepOutcome, StepQuestion, StepVerdict,
+  Checker, DoubleCheck, Finding, FindingResult, PushedCommit, StepOutcome, StepQuestion, StepVerdict, VerdictDecision,
 } from "../../lib/tauri/types";
 import type { PullRequestKey, SkillKind } from "../workflows/types";
 
@@ -85,6 +85,13 @@ export type FindingApplication = {
 };
 
 /** A fresh Claude Code session checking whether one finding is real. */
+/** A review the user sent to GitHub, and what it told GitHub. */
+export type PublishedDecision = {
+  decision: VerdictDecision;
+  url: string;
+  publishedAt: string;
+};
+
 export type FindingCheck = {
   /** Also what cancels it. */
   id: string;
@@ -120,6 +127,8 @@ export type WorkflowRun = {
   lastPush: PushedCommit | null;
   /** The review each published finding went out in, by finding id. */
   publishedIn: Record<string, string>;
+  /** The last review sent to GitHub from this run, findings or not. */
+  lastPublishedReview: PublishedDecision | null;
   /** The latest double-check of each finding, by finding id. */
   checks: Record<string, FindingCheck>;
   /** Set when a review watch started the run rather than the user. */

@@ -1,18 +1,32 @@
 import { useEffect, useState } from "react";
 
+import { RichText } from "../../components/RichText";
 import { commandErrorMessage } from "../../lib/tauri/github";
 import type { PublishedReview, PullRequest, ReviewDraft } from "../../lib/tauri/types";
 import { draftFindingsReview, publishFindingsReview } from "../../lib/tauri/workflowRuns";
-import type { Finding, WorkflowRun } from "./types";
+import type { Finding, VerdictDecision, WorkflowRun } from "./types";
+import { blocksMerging, decisionLabels, runVerdict, severityLabels } from "./verdict";
+
+const decisionHints: Record<VerdictDecision, string> = {
+  comment: "Feedback only: the pull request is neither approved nor held back.",
+  approve: "Approves the pull request at the commit the run reviewed.",
+  requestChanges: "Asks the author for changes before it can merge. Needs a summary.",
+};
+
+const decisionOrder: VerdictDecision[] = ["comment", "approve", "requestChanges"];
 
 /**
- * Previews the review the findings become, exactly as it will be posted, and
- * posts it only when the user confirms. The summary and every inline comment
- * can be edited first; nothing says which skill reported a finding.
+ * Previews the review exactly as it will be posted, and posts it only when the
+ * user confirms: the findings planned as comments, if any, and whether it
+ * comments, approves or requests changes, starting from the run's verdict.
+ * The summary and every inline comment can be edited first; nothing says
+ * which skill reported a finding. Approving while critical or important
+ * findings haven't been rejected takes one more confirmation.
  */
 export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPublished }: {
   pullRequest: PullRequest;
   run: WorkflowRun;
+  /** The findings to publish; none for a review that only approves or requests changes. */
   findings: Finding[];
   onClose: () => void;
   onPublished: (review: PublishedReview) => void;
@@ -21,10 +35,16 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
   const [body, setBody] = useState("");
   /** The text of each inline comment, by finding, as the user edited it. */
   const [commentBodies, setCommentBodies] = useState<Record<string, string>>({});
+  const [decision, setDecision] = useState<VerdictDecision>(() => runVerdict(run.steps)?.decision ?? "comment");
+  const [approveDespiteBlockers, setApproveDespiteBlockers] = useState(false);
   const [error, setError] = useState("");
   const [posting, setPosting] = useState(false);
 
   useEffect(() => {
+    if (!findings.length) {
+      setDraft({ commitSha: run.headSha ?? "", body: "", comments: [], summaryFindingIds: [] });
+      return;
+    }
     let current = true;
     draftFindingsReview({
       repository: pullRequest.repository_full_name,
@@ -51,25 +71,34 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
     setError("");
     try {
       const comments = draft.comments.map((comment) => ({ ...comment, body: commentBodies[comment.findingId] ?? comment.body }));
-      onPublished(await publishFindingsReview(pullRequest.repository_full_name, pullRequest.number, { ...draft, body, comments }));
+      onPublished(await publishFindingsReview(pullRequest.repository_full_name, pullRequest.number, { ...draft, body, comments }, decision));
     } catch (reason) {
       setError(commandErrorMessage(reason, "GitHub didn't accept the review."));
       setPosting(false);
     }
   }
 
+  const blocking = run.findings.filter((finding) => blocksMerging(finding.severity) && run.reviews[finding.id]?.decision !== "rejected");
+  const approvingPastBlockers = decision === "approve" && blocking.length > 0;
+  const blocker = !draft ? "The review is still being prepared."
+    : decision === "requestChanges" && !body.trim() ? "Write in the summary what the author should change."
+    : decision === "comment" && !body.trim() && !draft.comments.length ? "Write a summary to comment."
+    : approvingPastBlockers && !approveDespiteBlockers ? "Confirm that you approve despite the blocking findings."
+    : null;
   const hasDiagram = Boolean(draft && [draft.body, ...draft.comments.map((comment) => comment.body)].some((text) => text.includes("```mermaid")));
   const titleOf = (findingId: string) => findings.find((finding) => finding.id === findingId)?.title ?? findingId;
+  const findingCount = findings.length ? ` · ${findings.length} finding${findings.length === 1 ? "" : "s"}` : "";
+  const actionLabel = decision === "comment" ? `Publish comment${findingCount}` : `${decisionLabels[decision]}${findingCount}`;
 
   return (
     <div className="dialog-backdrop" role="presentation">
       <section aria-labelledby="publish-title" aria-modal="true" className="dialog" role="dialog">
         <header className="dialog-header">
           <div>
-            <p className="section-kicker">PUBLISH FOR THE AUTHOR</p>
+            <p className="section-kicker">REVIEW ON GITHUB</p>
             <h3 id="publish-title">Review on #{pullRequest.number} by @{pullRequest.user.login}</h3>
             <p className="application-note">
-              Posted as a &ldquo;Comment&rdquo; review (not an approval or a change request) with your GitHub CLI login.
+              Posted with your GitHub CLI login. GitHub doesn&rsquo;t let anyone approve or request changes on their own pull request.
               {hasDiagram && <> A finding&rsquo;s <code>```mermaid</code> block shows on GitHub as a diagram of how the problem happens.</>}
             </p>
           </div>
@@ -81,7 +110,43 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
 
         {draft && (
           <div className="dialog-body">
-            <label className="inspector-label" htmlFor="review-summary">Summary</label>
+            <p className="inspector-label">Submit as</p>
+            <div className="review-decisions" role="radiogroup" aria-label="Submit as">
+              {decisionOrder.map((option) => (
+                <button
+                  aria-checked={decision === option}
+                  className={`review-decision ${option} ${decision === option ? "selected" : ""}`}
+                  disabled={posting}
+                  key={option}
+                  onClick={() => setDecision(option)}
+                  role="radio"
+                  type="button"
+                >
+                  <strong>{decisionLabels[option]}</strong>
+                  <span>{decisionHints[option]}</span>
+                </button>
+              ))}
+            </div>
+
+            {approvingPastBlockers && (
+              <div className="approval-warning" role="alert">
+                <p>
+                  {blocking.length} finding{blocking.length === 1 ? " is" : "s are"} critical or important and
+                  {blocking.length === 1 ? " hasn't" : " haven't"} been rejected:
+                </p>
+                <ul>
+                  {blocking.map((finding) => (
+                    <li key={finding.id}><span className={`severity-dot ${finding.severity}`} />{severityLabels[finding.severity]}: <RichText text={finding.title} /></li>
+                  ))}
+                </ul>
+                <label>
+                  <input checked={approveDespiteBlockers} disabled={posting} onChange={(event) => setApproveDespiteBlockers(event.target.checked)} type="checkbox" />
+                  Approve anyway
+                </label>
+              </div>
+            )}
+
+            <label className="inspector-label" htmlFor="review-summary">Summary{decision === "approve" ? " (optional)" : ""}</label>
             <textarea id="review-summary" className="review-summary" onChange={(event) => setBody(event.target.value)} rows={draft.summaryFindingIds.length ? 10 : 3} value={body} />
             {draft.summaryFindingIds.length > 0 && (
               <p className="application-note">
@@ -114,8 +179,15 @@ export function PublishReviewDialog({ pullRequest, run, findings, onClose, onPub
         )}
 
         <footer className="dialog-footer">
-          <button className="load-button" disabled={!draft || posting} onClick={publish} type="button">
-            {posting ? <><span className="spinner" />Publishing…</> : `Publish review · ${findings.length} finding${findings.length === 1 ? "" : "s"}`}
+          {blocker && draft && <p className="dialog-footer-note">{blocker}</p>}
+          <button
+            className={`load-button submit-${decision}`}
+            disabled={Boolean(blocker) || posting}
+            onClick={publish}
+            title={blocker ?? undefined}
+            type="button"
+          >
+            {posting ? <><span className="spinner" />Publishing…</> : actionLabel}
           </button>
         </footer>
       </section>

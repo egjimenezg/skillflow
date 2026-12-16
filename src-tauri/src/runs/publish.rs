@@ -4,8 +4,12 @@
 //! when that line is part of the pull request's diff (GitHub refuses inline
 //! comments anywhere else), and goes in the review's summary otherwise. The
 //! user sees that draft, can edit the summary and every comment, and
-//! publishes exactly it as a "Comment" review, through the GitHub CLI's
-//! login. Nothing in it says which skill reported a finding.
+//! publishes exactly it through the GitHub CLI's login, as a comment, an
+//! approval or a change request, as the user chooses. Nothing in it says
+//! which skill reported a finding.
+//!
+//! An approval is refused when the pull request has commits the run never
+//! reviewed ([`approval_blocker`]).
 //!
 //! A finding's trace goes in as a Mermaid flowchart, which GitHub draws in
 //! comments (a box per file, a numbered node per step, the failing one in
@@ -17,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::findings::{Severity, SuggestedChange, TraceStep};
+use super::findings::{Decision, Severity, SuggestedChange, TraceStep};
 use super::{valid_branch_name, valid_commit};
 use crate::valid_repository;
 
@@ -79,6 +83,8 @@ pub struct PublishRequest {
     pub repository: String,
     pub pull_number: u64,
     pub draft: ReviewDraft,
+    /// What the review tells GitHub: a comment, an approval or a change request.
+    pub decision: Decision,
 }
 
 #[derive(Debug, Serialize)]
@@ -86,6 +92,7 @@ pub struct PublishRequest {
 pub struct PublishedReview {
     pub url: String,
     pub finding_ids: Vec<String>,
+    pub decision: Decision,
 }
 
 pub fn validate_draft_request(request: &DraftRequest) -> Result<(), String> {
@@ -109,8 +116,13 @@ pub fn validate_publish_request(request: &PublishRequest) -> Result<(), String> 
     if !valid_repository(&request.repository) || !valid_commit(&draft.commit_sha) {
         return Err("This review can't be published: its repository or commit is invalid.".into());
     }
-    if draft.comments.is_empty() && draft.body.trim().is_empty() {
-        return Err("The review is empty.".into());
+    let no_summary = draft.body.trim().is_empty();
+    match request.decision {
+        Decision::Comment if no_summary && draft.comments.is_empty() => return Err("The review is empty.".into()),
+        Decision::RequestChanges if no_summary => {
+            return Err("GitHub needs a summary to request changes. Write what the author should change.".into())
+        }
+        _ => {}
     }
     let too_long = draft.body.len() > MAX_BODY_LENGTH
         || draft.comments.iter().any(|comment| comment.body.len() > MAX_BODY_LENGTH);
@@ -334,11 +346,34 @@ fn summary_body(total: usize, in_summary: &[&FindingToPublish], links: &LineLink
     body
 }
 
+/// Why an approval can't go out, when the pull request's head is no longer
+/// the commit the run reviewed: approving would let through commits nobody
+/// reviewed, including any pushed from Skillflow after applying findings.
+pub fn approval_blocker(reviewed_sha: &str, current_head_sha: &str) -> Option<String> {
+    (reviewed_sha != current_head_sha).then(|| {
+        format!(
+            "The pull request has new commits since the reviewed one ({} is now {}), so Skillflow won't approve it: \
+             nobody reviewed them. Run the workflow again, then approve. Commenting and requesting changes still work.",
+            short_sha(reviewed_sha),
+            short_sha(current_head_sha),
+        )
+    })
+}
+
+fn short_sha(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
 /// The body of `POST repos/{repository}/pulls/{number}/reviews`.
-pub fn review_payload(draft: &ReviewDraft) -> Value {
+pub fn review_payload(draft: &ReviewDraft, decision: Decision) -> Value {
+    let event = match decision {
+        Decision::Approve => "APPROVE",
+        Decision::Comment => "COMMENT",
+        Decision::RequestChanges => "REQUEST_CHANGES",
+    };
     json!({
         "commit_id": draft.commit_sha,
-        "event": "COMMENT",
+        "event": event,
         "body": draft.body,
         "comments": draft.comments.iter().map(|comment| json!({
             "path": comment.path,

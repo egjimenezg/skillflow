@@ -27,9 +27,9 @@ export function useWorkflowRun(pullRequestKey: PullRequestKey) {
       dispatch({ type: "findingsDecided", pullRequestKey, findingIds, decision }),
     planFinding: (findingId: string, plan: FindingPlan) =>
       dispatch({ type: "findingPlanned", pullRequestKey, findingId, plan }),
-    /** Marks findings as published, after `publishFindingsReview` succeeded. */
+    /** Records a review sent to GitHub and the findings in it, after `publishFindingsReview` succeeded. */
     recordPublished: (runId: string, review: PublishedReview) =>
-      dispatch({ type: "findingsPublished", pullRequestKey, runId, findingIds: review.findingIds, url: review.url }),
+      dispatch({ type: "reviewPublished", pullRequestKey, runId, review, publishedAt: new Date().toISOString() }),
     /** Records a commit pushed from the run's checkout, after `pushCheckout` succeeded. */
     recordPush: (runId: string, commit: PushedCommit) =>
       dispatch({ type: "checkoutPushed", pullRequestKey, runId, commit }),

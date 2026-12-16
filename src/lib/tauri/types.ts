@@ -309,6 +309,8 @@ export type ReviewDraft = {
 export type PublishedReview = {
   url: string;
   findingIds: string[];
+  /** What the review told GitHub. */
+  decision: VerdictDecision;
 };
 
 /** Mirrors `runs::PushRequest` in `src-tauri/src/runs.rs`. */

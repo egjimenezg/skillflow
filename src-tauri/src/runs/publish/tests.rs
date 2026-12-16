@@ -3,10 +3,10 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use super::{
-    comment_body, commentable_lines, draft, published_finding_ids, review_payload, trace_diagram, validate_publish_request,
-    DraftComment, DraftRequest, FindingToPublish, LineLinks, PublishRequest, ReviewDraft,
+    approval_blocker, comment_body, commentable_lines, draft, published_finding_ids, review_payload, trace_diagram,
+    validate_publish_request, DraftComment, DraftRequest, FindingToPublish, LineLinks, PublishRequest, ReviewDraft,
 };
-use crate::runs::findings::{Severity, SuggestedChange, TraceStep};
+use crate::runs::findings::{Decision, Severity, SuggestedChange, TraceStep};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -120,7 +120,7 @@ fn posts_a_comment_review_on_the_new_side() {
     };
 
     assert_eq!(
-        (review_payload(&review), published_finding_ids(&review)),
+        (review_payload(&review, Decision::Comment), published_finding_ids(&review)),
         (
             json!({
                 "commit_id": HEAD,
@@ -139,6 +139,7 @@ fn refuses_a_review_github_would_reject() {
         repository: "octo/app".into(),
         pull_number: 7,
         draft: ReviewDraft { commit_sha: HEAD.into(), body: " ".into(), comments: Vec::new(), summary_finding_ids: Vec::new() },
+        decision: Decision::Comment,
     };
 
     let blank_comment = PublishRequest {
@@ -149,12 +150,54 @@ fn refuses_a_review_github_would_reject() {
         },
         repository: empty.repository.clone(),
         pull_number: empty.pull_number,
+        decision: Decision::Comment,
     };
 
     assert_eq!(validate_publish_request(&empty), Err("The review is empty.".to_string()));
     assert_eq!(
         validate_publish_request(&blank_comment),
         Err("The comment on src/list.rs:11 is empty. Write it, or publish without that finding.".to_string())
+    );
+}
+
+#[test]
+fn approves_with_no_summary_but_requests_changes_only_with_one() {
+    let review = |decision| PublishRequest {
+        repository: "octo/app".into(),
+        pull_number: 7,
+        draft: ReviewDraft { commit_sha: HEAD.into(), body: String::new(), comments: Vec::new(), summary_finding_ids: Vec::new() },
+        decision,
+    };
+
+    assert_eq!(
+        (validate_publish_request(&review(Decision::Approve)), validate_publish_request(&review(Decision::RequestChanges))),
+        (Ok(()), Err("GitHub needs a summary to request changes. Write what the author should change.".to_string())),
+    );
+}
+
+#[test]
+fn sends_the_chosen_decision_as_the_review_event() {
+    let review = ReviewDraft { commit_sha: HEAD.into(), body: "Fix it.".into(), comments: Vec::new(), summary_finding_ids: Vec::new() };
+    let event = |decision| review_payload(&review, decision)["event"].clone();
+
+    assert_eq!(
+        [event(Decision::Approve), event(Decision::Comment), event(Decision::RequestChanges)],
+        [json!("APPROVE"), json!("COMMENT"), json!("REQUEST_CHANGES")],
+    );
+}
+
+#[test]
+fn refuses_to_approve_commits_the_run_never_reviewed() {
+    let newer = "fedcba9876543210fedcba9876543210fedcba98";
+
+    assert_eq!(approval_blocker(HEAD, HEAD), None);
+    assert_eq!(
+        approval_blocker(HEAD, newer),
+        Some(
+            "The pull request has new commits since the reviewed one (0123456 is now fedcba9), so Skillflow won't approve it: \
+             nobody reviewed them. Run the workflow again, then approve. Commenting and requesting changes still work."
+                .to_string()
+        )
     );
 }
 
